@@ -1,0 +1,17 @@
+record_id,image_filename,layout_version,year,score_pattern,image_naming_version,red_fighter_name,blue_fighter_name,event_date,red_fighter_total_pts,blue_fighter_total_pts,mean_ocr_confidence,min_ocr_confidence
+old-2020-01,old_version_scorecards/aleksei-oleinik-fabricio-werdum-ufc-249-scorecard.jpg,old_version_scorecards,2020,three_round_decision,fighter_pair_event_slug,ALEKSEI OLEINIK,FABRICIO WERDUM,09/05/2020,29 29 29,28 28 28,0.91,0.84
+old-2020-02,old_version_scorecards/anthony-pettis-donald-cerrone-ufc-249-scorecard.jpg,old_version_scorecards,2020,three_round_decision,fighter_pair_event_slug,ANTHONY PETTIS,DONALD CERRONE,09/05/2020,29 29 29,28 28 28,0.66,0.38
+old-2020-03,old_version_scorecards/justin-gaethje-tony-ferguson-ufc-249-scorecard.jpg,old_version_scorecards,2020,five_round_decision,fighter_pair_event_slug,JUSTIN GAETHJE,TONY FERGUSON,09/05/2020,48 48 49,47 46 46,0.89,0.71
+v1-2021-01,new_version_scorecards_v1/1380.jpg,new_version_scorecards_v1,2021,three_round_decision,numeric_index,POLIANA BOTELHO,LUANA CAROLINA,01/05/2021,29 28 28,28 29 29,0.73,0.61
+v1-2021-02,new_version_scorecards_v1/1381.jpg,new_version_scorecards_v1,2021,three_round_decision,numeric_index,KAI KAMAKA,TJ BR0WN,01/05/2021,28 28 30,29 29 27,0.97,0.95
+v1-2021-03,new_version_scorecards_v1/1384.jpg,new_version_scorecards_v1,2021,missing_total_placeholder,numeric_index,RANDA MARKOS,LUANA PINHEIRO,01/05/2021,- - -,- - -,0.58,0.41
+v1-2021-04,new_version_scorecards_v1/giga-chikadze-cub-swanson-ufc-251-scorecard.jpg,new_version_scorecards_v1,2021,missing_total_placeholder,fighter_pair_event_slug,GIGA CHIKADZE,CUB SWANSON,01/05/2021,- - -,- - -,0.77,0.52
+v2-2024-01,new_version_scorecards_v2/0.jpg,new_version_scorecards_v2,2024,three_round_decision,numeric_index,MITCH RAPOSO,ANDRE LIMA,01/06/2024,27 27 29,30 30 28,0.88,0.74
+v2-2024-02,new_version_scorecards_v2/100.jpg,new_version_scorecards_v2,2024,three_round_decision,numeric_index,NIKO PRICE,ALEX MORONO,01/08/2024,29 29 29,28 28 28,0.81,0.63
+v2-2024-03,new_version_scorecards_v2/1204.jpg,new_version_scorecards_v2,2024,five_round_decision,numeric_index,SEAN STRICKLAND,PAULO COSTA,01/06/2024,49 50 46,46 45 49,0.92,0.85
+v2-2024-04,new_version_scorecards_v2/1205.jpg,new_version_scorecards_v2,2024,five_round_decision,numeric_index,ISLAM MAKHACHEV,DUSTIN POIRIER,01/06/2024,39 39 38,37 37 38,0.86,0.72
+v2-2024-05,new_version_scorecards_v2/2001.jpg,new_version_scorecards_v2,2024,split_decision,numeric_index,CESAR ALMEIDA,ROMAN KOPYLOV,01/06/2024,28 27 29 29,29 30 2B,0.93,0.69
+v2-2024-06,new_version_scorecards_v2/2002.jpg,new_version_scorecards_v2,2024,split_decision,numeric_index,GRANT DAWSON,JOE SOLECKI,01/06/2024,29 30 -,28 27 27,0.64,0.49
+v2-2024-07,new_version_scorecards_v2/michel-pereira-anthony-hernandez-ufc-303-scorecard.jpg,new_version_scorecards_v2,2024,draw,fighter_pair_event_slug,MICHEL PEREIRA,ANTHONY HERNANDEZ,29/06/2024,48 47 48,47 48 48,0.83,0.67
+v2-2024-08,new_version_scorecards_v2/mickey-gall-bassil-hafez-ufc-302-scorecard.jpg,new_version_scorecards_v2,2024,missing_total_placeholder,fighter_pair_event_slug,MICKEY GALL,BASSIL HAFEZ,01/06/2024,- - -,- - -,0.48,0.33
+v2-2024-09,new_version_scorecards_v2/jailton-almeida-alexandromanov-ufc-302-scorecard.jpg,new_version_scorecards_v2,2024,missing_total_placeholder,fighter_pair_event_slug,JAILTON ALMEIDA,ALEXANDR ROMANOV,01/06/2024,- - -,- - -,0.69,0.44
