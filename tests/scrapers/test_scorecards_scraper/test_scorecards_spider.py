@@ -49,6 +49,7 @@ class TestScorecardSpider:
 
     @pytest.fixture
     def expected_links(self) -> List[str]:
+        events_page_url = self.mock_pages["events_page"].as_uri()
         mock_expected: List[str] = [
             "file:///news/official-judges-scorecards-ufc-fight-night-covington-vs-buckley-tampa",
             "file:///news/official-judges-scorecards-ufc-310-pantoja-vs-asakura",
@@ -56,7 +57,7 @@ class TestScorecardSpider:
             "file:///news/official-judges-scorecards-ufc-309-jones-vs-miocic",
             "file:///news/official-judges-scorecards-ufc-fight-night-magny-vs-prates-vegas-100",
             "file:///news/official-judges-scorecards-ufc-edmonton-moreno-vs-albazi",
-            "file:///Users/koval/dev/UFC_DataLab/tests/scrapers/test_scorecards_scraper/mock_pages/mock_events_page/events_page.html?page=1",
+            f"{events_page_url}?page=1",
         ]
 
         return mock_expected

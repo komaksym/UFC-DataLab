@@ -1,12 +1,71 @@
 from datetime import datetime
 from functools import reduce
+import re
 from typing import Any, Dict, Iterator, List, Optional
 
 import scrapy
 from scrapy.http.request import Request
 from scrapy.http.response import Response
 
-from ..items import FightData
+from ..items import FightData, RoundData
+
+
+FIGHT_ID_PATTERN = re.compile(r"/fight-details/([0-9A-Za-z]+)")
+EVENT_ID_PATTERN = re.compile(r"/event-details/([0-9A-Za-z]+)")
+FIGHTER_ID_PATTERN = re.compile(r"/fighter-details/([0-9A-Za-z]+)")
+ROUND_NUMBER_PATTERN = re.compile(r"Round\s+(\d+)", re.IGNORECASE)
+SOURCE_PROVIDER = "ufcstats"
+
+ROUND_TOTALS_FIELD_MAP: Dict[int, tuple[str, str]] = {
+    1: ("red_fighter_KD", "blue_fighter_KD"),
+    2: ("red_fighter_sig_str", "blue_fighter_sig_str"),
+    3: ("red_fighter_sig_str_pct", "blue_fighter_sig_str_pct"),
+    4: ("red_fighter_total_str", "blue_fighter_total_str"),
+    5: ("red_fighter_TD", "blue_fighter_TD"),
+    6: ("red_fighter_TD_pct", "blue_fighter_TD_pct"),
+    7: ("red_fighter_sub_att", "blue_fighter_sub_att"),
+    8: ("red_fighter_rev", "blue_fighter_rev"),
+    9: ("red_fighter_ctrl", "blue_fighter_ctrl"),
+}
+ROUND_SIG_STR_FIELD_MAP: Dict[int, tuple[str, str]] = {
+    1: ("red_fighter_sig_str", "blue_fighter_sig_str"),
+    2: ("red_fighter_sig_str_pct", "blue_fighter_sig_str_pct"),
+    3: ("red_fighter_sig_str_head", "blue_fighter_sig_str_head"),
+    4: ("red_fighter_sig_str_body", "blue_fighter_sig_str_body"),
+    5: ("red_fighter_sig_str_leg", "blue_fighter_sig_str_leg"),
+    6: ("red_fighter_sig_str_distance", "blue_fighter_sig_str_distance"),
+    7: ("red_fighter_sig_str_clinch", "blue_fighter_sig_str_clinch"),
+    8: ("red_fighter_sig_str_ground", "blue_fighter_sig_str_ground"),
+}
+ROUND_SIG_TARGET_FIELDS = frozenset(
+    field
+    for index, pair in ROUND_SIG_STR_FIELD_MAP.items()
+    if index > 2
+    for field in pair
+)
+ROUND_METRIC_FIELDS = tuple(
+    field
+    for mapping in (ROUND_TOTALS_FIELD_MAP, ROUND_SIG_STR_FIELD_MAP)
+    for pair in mapping.values()
+    for field in pair
+)
+ROUND_CONTEXT_FIELDS = (
+    "fight_id",
+    "event_id",
+    "event_name",
+    "event_date",
+    "red_fighter_id",
+    "blue_fighter_id",
+    "red_fighter_name",
+    "blue_fighter_name",
+    "fight_url",
+    "event_url",
+    "red_fighter_url",
+    "blue_fighter_url",
+    "red_corner",
+    "blue_corner",
+    "source_provider",
+)
 
 
 class StatsSpider(scrapy.Spider):
@@ -33,12 +92,29 @@ class StatsSpider(scrapy.Spider):
             self.since = None
 
     @staticmethod
-    def _parse_listing_date(text: str) -> Optional[datetime]:
+    def _parse_listing_date(text: Optional[str]) -> Optional[datetime]:
         """Parse a date string like 'March 28, 2026' from the events listing."""
+        if not text:
+            return None
         try:
             return datetime.strptime(text.strip(), "%B %d, %Y")
         except (ValueError, AttributeError):
             return None
+
+    @staticmethod
+    def _extract_id(url: Optional[str], pattern: "re.Pattern[str]") -> str:
+        """Extract a UFCStats identifier from a source URL, or '-' when absent."""
+        if not url:
+            return "-"
+        match = pattern.search(url)
+        return match.group(1) if match else "-"
+
+    @staticmethod
+    def _source_url(url: Optional[str], pattern: "re.Pattern[str]") -> str:
+        """Return the source URL only when it is a matching UFCStats detail URL."""
+        if url and pattern.search(url):
+            return url
+        return "-"
 
     def parse(self, response: Response, **kwargs) -> Iterator[Request]:
         """Extract and follow links to all UFC events.
@@ -74,20 +150,20 @@ class StatsSpider(scrapy.Spider):
             "name": response.css("h2.b-content__title span::text").get(),
             "date": response.xpath("/html/body/section/div/div/div[1]/ul/li[1]/text()").getall(),
             "location": response.css("li.b-list__box-list-item:nth-child(2)::text").getall(),
+            "event_id": self._extract_id(response.url, EVENT_ID_PATTERN),
+            "event_url": self._source_url(response.url, EVENT_ID_PATTERN),
         }
 
         fights_links: List[str] = response.css("tr.js-fight-details-click::attr(data-link)").getall()
         for fight_link in fights_links:
             yield scrapy.Request(
                 url=fight_link,
-                callback=self.parse_fight,
+                callback=self.parse_fight_with_rounds,
                 meta={"event_data": event_data},
                 errback=self.handle_error,
             )
 
-    def parse_fight(self, response: Response):
-        """Parse individual fight data using xpath selectors."""
-
+    def _parse_fight_item(self, response: Response) -> Optional[FightData]:
         event_data: Dict[str, Any] = response.meta["event_data"]
         fight_data_item: FightData = FightData()
 
@@ -96,6 +172,7 @@ class StatsSpider(scrapy.Spider):
         fight_data_item["event_date"] = event_data["date"]
         fight_data_item["event_location"] = event_data["location"]
 
+        self.parse_fight_identity(response, fight_data_item, event_data)
         # Parse general fight data
         fight_data_item = self.parse_fight_general_data(response, fight_data_item)
         # Parse detailed fight data
@@ -106,7 +183,251 @@ class StatsSpider(scrapy.Spider):
             self.logger.error(f"Missing fighter names for fight at URL: {response.url}")
             return None
 
+        return fight_data_item
+
+    def parse_fight(self, response: Response):
+        """Parse individual fight data using xpath selectors."""
+
+        fight_data_item = self._parse_fight_item(response)
+        if fight_data_item is None:
+            return
         yield fight_data_item
+
+    def parse_fight_with_rounds(self, response: Response):
+        """Yield one fight-total item and its separate raw per-round observations."""
+
+        fight_data_item = self._parse_fight_item(response)
+        if fight_data_item is None:
+            return
+        yield fight_data_item
+        for round_data_item in self.extract_round_observations(response, fight_data_item):
+            yield round_data_item
+
+    @staticmethod
+    def _cell_corner_text(cell: Any, corner_index: int) -> Optional[str]:
+        """Return raw text for one red/blue ``<p>`` node, preserving malformed values."""
+
+        paragraph = cell.xpath(f"./p[{corner_index}]")
+        if not paragraph:
+            return None
+        return "".join(paragraph[0].xpath(".//text()").getall())
+
+    def _extract_round_metric_row(
+        self,
+        row: Any,
+        field_map: Dict[int, tuple[str, str]],
+    ) -> Dict[str, Optional[str]]:
+        cells = row.xpath("./td")
+        values: Dict[str, Optional[str]] = {}
+        for cell_index, (red_field, blue_field) in field_map.items():
+            cell = cells[cell_index] if cell_index < len(cells) else None
+            values[red_field] = self._cell_corner_text(cell, 1) if cell is not None else None
+            values[blue_field] = self._cell_corner_text(cell, 2) if cell is not None else None
+        return values
+
+    def _round_table_rows(
+        self,
+        table: Any,
+        field_map: Dict[int, tuple[str, str]],
+    ) -> List[Dict[str, Any]]:
+        """Extract every observed round row from one per-round table in DOM order."""
+
+        rows: List[Dict[str, Any]] = []
+        current_label: Optional[str] = None
+        current_number: Optional[str] = None
+        for node in table.xpath("./thead | ./tbody"):
+            tag = getattr(node.root, "tag", "")
+            if tag == "thead":
+                header_text = " ".join(
+                    " ".join(node.xpath(".//text()").getall()).split()
+                )
+                if re.match(r"^Round\s+", header_text, re.IGNORECASE):
+                    current_label = header_text
+                    match = ROUND_NUMBER_PATTERN.search(header_text)
+                    current_number = match.group(1) if match else (header_text or "-")
+                else:
+                    current_label = None
+                    current_number = None
+                continue
+            if current_number is None:
+                continue
+            for tr in node.xpath("./tr"):
+                rows.append(
+                    {
+                        "round_number": current_number,
+                        "round_label": current_label or "-",
+                        "metrics": self._extract_round_metric_row(tr, field_map),
+                    }
+                )
+        return rows
+
+    def _find_round_tables(self, response: Response) -> tuple[Any, Any]:
+        """Locate the per-round total and significant-strike tables by header labels."""
+
+        tables = list(response.css("table.js-fight-table"))
+        totals_index: Optional[int] = None
+        sig_str_index: Optional[int] = None
+        for index, table in enumerate(tables):
+            header_labels = [
+                " ".join(label.split()).lower().rstrip(".")
+                for label in table.css("thead.b-fight-details__table-head_rnd th::text").getall()
+            ]
+            if totals_index is None and "kd" in header_labels and "total str" in header_labels:
+                totals_index = index
+            elif (
+                sig_str_index is None
+                and "head" in header_labels
+                and "ground" in header_labels
+            ):
+                sig_str_index = index
+
+        if totals_index is None and sig_str_index is None and tables:
+            totals_index = 0
+            if len(tables) > 1:
+                sig_str_index = 1
+        elif totals_index is None and sig_str_index is not None and len(tables) > 1:
+            totals_index = 0 if sig_str_index != 0 else 1
+        elif sig_str_index is None and totals_index is not None and len(tables) > 1:
+            sig_str_index = 0 if totals_index != 0 else 1
+
+        totals_table = tables[totals_index] if totals_index is not None else None
+        sig_str_table = tables[sig_str_index] if sig_str_index is not None else None
+        return totals_table, sig_str_table
+
+    @staticmethod
+    def _round_context(fight_data_item: FightData) -> Dict[str, Any]:
+        return {
+            field: fight_data_item.get(field, "-")
+            for field in ROUND_CONTEXT_FIELDS
+        }
+
+    @staticmethod
+    def _empty_round_metrics() -> Dict[str, Optional[str]]:
+        return {field: None for field in ROUND_METRIC_FIELDS}
+
+    def _round_item(self, context: Dict[str, Any], values: Dict[str, Any]) -> RoundData:
+        item = RoundData()
+        item.update(context)
+        item.update(self._empty_round_metrics())
+        item.update(values)
+        return item
+
+    def extract_round_observations(
+        self,
+        response: Response,
+        fight_data_item: FightData,
+    ) -> List[RoundData]:
+        """Extract raw per-round observations from UFCStats per-round tables.
+
+        ``fight_data_item['round']`` is never changed or inferred from rounds.
+        Missing tables emit a ``round_table_status=missing`` marker rather than
+        fabricating round rows.  Present rows preserve source placeholders and
+        malformed cell text for downstream validation.
+        """
+
+        totals_table, sig_str_table = self._find_round_tables(response)
+        totals_rows = (
+            self._round_table_rows(totals_table, ROUND_TOTALS_FIELD_MAP)
+            if totals_table is not None
+            else []
+        )
+        sig_str_rows = (
+            self._round_table_rows(sig_str_table, ROUND_SIG_STR_FIELD_MAP)
+            if sig_str_table is not None
+            else []
+        )
+
+        context = self._round_context(fight_data_item)
+        if not totals_rows and not sig_str_rows:
+            marker = {
+                "round_number": "-",
+                "round_label": "-",
+                "round_table_status": "missing",
+            }
+            return [self._round_item(context, marker)]
+
+        totals_by_round: Dict[str, List[Dict[str, Any]]] = {}
+        for row in totals_rows:
+            totals_by_round.setdefault(row["round_number"], []).append(row)
+        sig_by_round: Dict[str, List[Dict[str, Any]]] = {}
+        for row in sig_str_rows:
+            sig_by_round.setdefault(row["round_number"], []).append(row)
+
+        round_order: List[str] = []
+        for row in totals_rows + sig_str_rows:
+            if row["round_number"] not in round_order:
+                round_order.append(row["round_number"])
+
+        def round_sort_key(value: str) -> tuple[int, int, str]:
+            try:
+                return (0, int(value), "")
+            except ValueError:
+                return (1, 0, value)
+
+        observations: List[RoundData] = []
+        for round_number in sorted(round_order, key=round_sort_key):
+            totals_group = totals_by_round.get(round_number, [])
+            sig_group = sig_by_round.get(round_number, [])
+            for index in range(max(len(totals_group), len(sig_group))):
+                totals_row = totals_group[index] if index < len(totals_group) else None
+                sig_row = sig_group[index] if index < len(sig_group) else None
+                values = self._empty_round_metrics()
+                if totals_row is not None:
+                    values.update(totals_row["metrics"])
+                if sig_row is not None:
+                    for field, value in sig_row["metrics"].items():
+                        if field in ROUND_SIG_TARGET_FIELDS or values.get(field) is None:
+                            values[field] = value
+                label_row = totals_row or sig_row
+                values["round_number"] = round_number
+                values["round_label"] = label_row["round_label"] if label_row else "-"
+                values["round_table_status"] = (
+                    "present" if totals_row is not None and sig_row is not None else "partial"
+                )
+                observations.append(self._round_item(context, values))
+        return observations
+
+    def parse_fight_identity(
+        self,
+        response: Response,
+        fight_data_item: FightData,
+        event_data: Dict[str, Any],
+    ) -> FightData:
+        """Extract stable UFCStats identifiers, source URLs, and corner orientation."""
+
+        general_fight_base_path = "/html/body/section/div/div/div"
+
+        fight_url = self._source_url(response.url, FIGHT_ID_PATTERN)
+        fight_data_item["fight_id"] = self._extract_id(response.url, FIGHT_ID_PATTERN)
+        fight_data_item["fight_url"] = fight_url
+
+        event_href = response.xpath(
+            "//h2[contains(@class, 'b-content__title')]/a/@href"
+        ).get()
+        event_id = event_data.get("event_id")
+        event_url = event_data.get("event_url")
+        if not event_id or event_id == "-":
+            event_id = self._extract_id(event_href, EVENT_ID_PATTERN)
+        if not event_url or event_url == "-":
+            event_url = self._source_url(event_href, EVENT_ID_PATTERN)
+        fight_data_item["event_id"] = event_id or "-"
+        fight_data_item["event_url"] = event_url or "-"
+
+        red_fighter_url = (
+            response.xpath(f"{general_fight_base_path}[1]/div[1]/div/h3/a/@href").get() or "-"
+        )
+        blue_fighter_url = (
+            response.xpath(f"{general_fight_base_path}[1]/div[2]/div/h3/a/@href").get() or "-"
+        )
+        fight_data_item["red_fighter_url"] = red_fighter_url
+        fight_data_item["blue_fighter_url"] = blue_fighter_url
+        fight_data_item["red_fighter_id"] = self._extract_id(red_fighter_url, FIGHTER_ID_PATTERN)
+        fight_data_item["blue_fighter_id"] = self._extract_id(blue_fighter_url, FIGHTER_ID_PATTERN)
+
+        fight_data_item["red_corner"] = "red"
+        fight_data_item["blue_corner"] = "blue"
+        fight_data_item["source_provider"] = SOURCE_PROVIDER
+        return fight_data_item
 
     def parse_fight_general_data(self, response: Response, fight_data_item):
         """Parses general fight data like names, bout type, time format, referee, etc."""

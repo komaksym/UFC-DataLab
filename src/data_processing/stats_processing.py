@@ -6,8 +6,46 @@ import re
 from typing import Iterable
 
 import numpy as np
-import pandas as pd
-from pandas.api.types import is_numeric_dtype
+import pandas as pd  # type: ignore[import-untyped]
+from pandas.api.types import is_numeric_dtype  # type: ignore[import-untyped]
+
+from .fidelity_contract import (
+    BLUE_CORNER_COLUMN,
+    BLUE_FIGHTER_ID_COLUMN,
+    CHECK_RESULTS_COLUMN,
+    CORNER_BLUE,
+    CORNER_RED,
+    DECISIVE_IDENTITY_COLUMN_ORDER,
+    FIGHT_ID_COLUMN,
+    IDENTITY_COLUMNS,
+    IDENTITY_PROVENANCE_COLUMNS,
+    IDENTITY_STATUS_COLUMN,
+    OUTPUT_IDENTITY_COLUMN_ORDER,
+    PROVENANCE_COLUMNS,
+    QUALITY_COLUMNS,
+    RECORD_STATE_COLUMN,
+    RED_CORNER_COLUMN,
+    RED_FIGHTER_ID_COLUMN,
+    RESULT_ALIASES as RESULT_ALIASES,
+    SOURCE_PROVIDER_COLUMN,
+    SOURCE_PROVIDER_UFCSTATS,
+    CheckCode,
+    CheckRecord,
+    IdentityStatus,
+    RecordState,
+    aggregate_record_state,
+    check_fail,
+    check_pass,
+    combine_record_state,
+    derive_fight_outcome,
+    is_valid_fight_id,
+    is_valid_identifier,
+    is_missing_value,
+    merge_check_payload,
+    normalize_result_marker,
+    serialize_checks,
+)
+from .fight_validation import validate_fight_totals
 
 
 DECISIVE_OUTCOMES = {"red_win", "blue_win"}
@@ -18,18 +56,7 @@ ZERO_PCT_COLUMNS = {
     "red_fighter_TD_pct",
     "blue_fighter_TD_pct",
 }
-RESULT_ALIASES = {
-    "W": "W",
-    "WIN": "W",
-    "L": "L",
-    "LOSS": "L",
-    "D": "D",
-    "DRAW": "D",
-    "NC": "NC",
-    "N/C": "NC",
-    "NO CONTEST": "NC",
-    "NO-CONTEST": "NC",
-}
+NON_NUMERIC_CONTRACT_COLUMNS = set(IDENTITY_PROVENANCE_COLUMNS) | set(QUALITY_COLUMNS)
 RAW_STATS_COLUMN_ORDER = [
     "red_fighter_name",
     "blue_fighter_name",
@@ -153,19 +180,6 @@ class DatasetPaths:
     )
 
 
-def normalize_result_marker(value: object) -> str:
-    """Normalize raw result markers into a small canonical set."""
-
-    if pd.isna(value):
-        return "-"
-
-    normalized_value = RESULT_ALIASES.get(str(value).strip().upper())
-    if normalized_value is None:
-        raise ValueError(f"Unsupported result marker: {value}")
-
-    return normalized_value
-
-
 def normalize_event_date_value(value: object) -> object:
     """Normalize event dates into the repository's `dd/mm/YYYY` schema."""
 
@@ -193,22 +207,171 @@ def reorder_columns(frame: pd.DataFrame, preferred_order: list[str]) -> pd.DataF
     return frame.loc[:, ordered + trailing]
 
 
-def derive_fight_outcome(red_result: object, blue_result: object) -> str:
-    """Derive the fight-level outcome from red/blue result markers."""
+def _append_contract_columns(
+    frame: pd.DataFrame,
+    preferred_order: list[str],
+) -> pd.DataFrame:
+    """Keep existing columns in order and append contract columns at the end."""
 
-    red = normalize_result_marker(red_result)
-    blue = normalize_result_marker(blue_result)
+    ordered = [column for column in preferred_order if column in frame.columns]
+    leading = [column for column in frame.columns if column not in ordered]
+    return frame.loc[:, leading + ordered]
 
-    if red == "W" and blue == "L":
-        return "red_win"
-    if red == "L" and blue == "W":
-        return "blue_win"
-    if red == "D" and blue == "D":
-        return "draw"
-    if red == "NC" and blue == "NC":
-        return "no_contest"
 
-    raise ValueError(f"Unsupported fight outcome combination: {red}/{blue}")
+def _merge_identity_checks(
+    existing_payload: object,
+    new_checks: list[CheckRecord],
+) -> str:
+    return merge_check_payload(existing_payload, new_checks)
+
+
+def assess_fight_identity(
+    stats: pd.DataFrame,
+    *,
+    allow_legacy_fallback: bool = True,
+) -> pd.DataFrame:
+    """Annotate fight rows with authoritative identity status and quality state.
+
+    * A valid ``fight_id`` yields ``identity_status=stable``.
+    * A genuinely pre-ID historical row (a legacy schema without identity
+      columns, or a row explicitly marked ``identity_status=legacy_fallback``)
+      yields ``identity_status=legacy_fallback`` with a warning-level check.
+    * Any other row missing/invalid ``fight_id`` is a hard identity failure:
+      ``identity_status=invalid``, ``record_state=quarantined``.  Callers must
+      exclude quarantined rows from trusted analytical outputs.
+    """
+
+    stats = stats.copy()
+    had_identity_columns = any(column in stats.columns for column in IDENTITY_COLUMNS) or (
+        IDENTITY_STATUS_COLUMN in stats.columns
+    )
+
+    for column in IDENTITY_COLUMNS:
+        if column not in stats.columns:
+            stats[column] = None
+    for column in PROVENANCE_COLUMNS:
+        if column not in stats.columns:
+            if column == RED_CORNER_COLUMN:
+                stats[column] = CORNER_RED
+            elif column == BLUE_CORNER_COLUMN:
+                stats[column] = CORNER_BLUE
+            elif column == SOURCE_PROVIDER_COLUMN:
+                stats[column] = SOURCE_PROVIDER_UFCSTATS
+            else:
+                stats[column] = None
+
+    row_count = len(stats)
+    if row_count == 0:
+        if IDENTITY_STATUS_COLUMN not in stats.columns:
+            stats[IDENTITY_STATUS_COLUMN] = pd.Series(dtype="object")
+        if RECORD_STATE_COLUMN not in stats.columns:
+            stats[RECORD_STATE_COLUMN] = pd.Series(dtype="object")
+        if CHECK_RESULTS_COLUMN not in stats.columns:
+            stats[CHECK_RESULTS_COLUMN] = pd.Series(dtype="object")
+        return stats
+
+    existing_checks = (
+        stats[CHECK_RESULTS_COLUMN].tolist()
+        if CHECK_RESULTS_COLUMN in stats.columns
+        else [None] * row_count
+    )
+    existing_states = (
+        stats[RECORD_STATE_COLUMN].tolist()
+        if RECORD_STATE_COLUMN in stats.columns
+        else [None] * row_count
+    )
+    existing_identity_statuses = (
+        stats[IDENTITY_STATUS_COLUMN].tolist()
+        if IDENTITY_STATUS_COLUMN in stats.columns
+        else [None] * row_count
+    )
+
+    legacy_check = check_fail(
+        CheckCode.IDENTITY_LEGACY_FALLBACK,
+        detail="pre-ID historical row uses documented legacy fallback key",
+    )
+
+    identity_statuses: list[str] = []
+    record_states: list[str] = []
+    check_payloads: list[str] = []
+
+    if not had_identity_columns and allow_legacy_fallback:
+        constant_payload = serialize_checks([legacy_check])
+        for index in range(row_count):
+            payload = existing_checks[index]
+            if payload is None or (isinstance(payload, float) and pd.isna(payload)):
+                check_payloads.append(constant_payload)
+            else:
+                check_payloads.append(_merge_identity_checks(payload, [legacy_check]))
+            identity_statuses.append(IdentityStatus.LEGACY_FALLBACK.value)
+            record_states.append(
+                combine_record_state(
+                    existing_states[index] if isinstance(existing_states[index], str) else None,
+                    RecordState.WARNING,
+                ).value
+            )
+        stats[IDENTITY_STATUS_COLUMN] = identity_statuses
+        stats[RECORD_STATE_COLUMN] = record_states
+        stats[CHECK_RESULTS_COLUMN] = check_payloads
+        return stats
+
+    fight_ids = stats[FIGHT_ID_COLUMN].tolist()
+    red_ids = stats[RED_FIGHTER_ID_COLUMN].tolist()
+    blue_ids = stats[BLUE_FIGHTER_ID_COLUMN].tolist()
+
+    for index in range(row_count):
+        fid = fight_ids[index]
+        red_id = red_ids[index]
+        blue_id = blue_ids[index]
+        existing_status = existing_identity_statuses[index]
+        previous_payload = existing_checks[index]
+        previous_state = existing_states[index]
+
+        new_checks: list[CheckRecord] = []
+        if is_valid_fight_id(fid):
+            identity_status = IdentityStatus.STABLE.value
+            new_checks.append(check_pass(CheckCode.FIGHT_ID_REQUIRED))
+            if is_valid_identifier(red_id) and is_valid_identifier(blue_id):
+                if str(red_id).strip() == str(blue_id).strip():
+                    identity_status = IdentityStatus.INVALID.value
+                    new_checks.append(
+                        check_fail(
+                            CheckCode.FIGHTER_IDS_DISTINCT,
+                            detail="red and blue fighter IDs are identical",
+                        )
+                    )
+                else:
+                    new_checks.append(check_pass(CheckCode.FIGHTER_IDS_DISTINCT))
+        elif allow_legacy_fallback and existing_status == IdentityStatus.LEGACY_FALLBACK.value:
+            identity_status = IdentityStatus.LEGACY_FALLBACK.value
+            new_checks.append(legacy_check)
+        else:
+            identity_status = IdentityStatus.INVALID.value
+            new_checks.append(
+                check_fail(
+                    CheckCode.FIGHT_ID_REQUIRED,
+                    detail="missing or invalid UFCStats fight_id",
+                )
+            )
+
+        new_state = aggregate_record_state(new_checks)
+        previous_state_value = (
+            previous_state
+            if isinstance(previous_state, str)
+            and previous_state in {item.value for item in RecordState}
+            else None
+        )
+        final_state = combine_record_state(previous_state_value, new_state)
+        payload = _merge_identity_checks(previous_payload, new_checks)
+
+        identity_statuses.append(identity_status)
+        record_states.append(final_state.value)
+        check_payloads.append(payload)
+
+    stats[IDENTITY_STATUS_COLUMN] = identity_statuses
+    stats[RECORD_STATE_COLUMN] = record_states
+    stats[CHECK_RESULTS_COLUMN] = check_payloads
+    return stats
 
 
 def ensure_fight_outcome(stats: pd.DataFrame) -> pd.DataFrame:
@@ -400,6 +563,8 @@ def find_numeric_object_columns(stats: pd.DataFrame) -> list[str]:
     for column in stats.columns:
         if stats[column].dtype != "object":
             continue
+        if column in NON_NUMERIC_CONTRACT_COLUMNS:
+            continue
         if not (column.startswith("red_") or column.startswith("blue_")):
             continue
 
@@ -492,6 +657,8 @@ def standardize_numeric_columns(stats: pd.DataFrame) -> pd.DataFrame:
         )
 
     for column in stats.columns:
+        if column in NON_NUMERIC_CONTRACT_COLUMNS:
+            continue
         try:
             stats[column] = pd.to_numeric(stats[column], downcast="float")
         except (TypeError, ValueError):
@@ -500,16 +667,131 @@ def standardize_numeric_columns(stats: pd.DataFrame) -> pd.DataFrame:
     return stats
 
 
+def _safe_normalize_event_date_value(value: object) -> object:
+    """Normalize a date when parseable; keep the raw source value otherwise."""
+
+    try:
+        return normalize_event_date_value(value)
+    except (TypeError, ValueError):
+        return value
+
+
+def _outcome_is_missing(value: object) -> bool:
+    if is_missing_value(value):
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() in {
+            "",
+            "-",
+            "--",
+            "---",
+            "none",
+            "nan",
+            "null",
+            "<na>",
+        }
+    return False
+
+
+def _prepare_fights_for_validation(
+    fights_stats: pd.DataFrame,
+    *,
+    allow_legacy_fallback: bool = True,
+) -> pd.DataFrame:
+    """Prepare normalized raw fight rows for the Issue #17 validation boundary.
+
+    Identity defaults for genuinely pre-ID legacy frames are preserved.  Source
+    result markers and supplied outcomes are left intact so contradictions fail
+    validation instead of being silently corrected or raising.
+    """
+
+    stats = fights_stats.copy()
+    had_identity_columns = any(column in stats.columns for column in IDENTITY_COLUMNS) or (
+        IDENTITY_STATUS_COLUMN in stats.columns
+    )
+    for column in IDENTITY_COLUMNS:
+        if column not in stats.columns:
+            stats[column] = None
+    for column in PROVENANCE_COLUMNS:
+        if column not in stats.columns:
+            if column == RED_CORNER_COLUMN:
+                stats[column] = CORNER_RED
+            elif column == BLUE_CORNER_COLUMN:
+                stats[column] = CORNER_BLUE
+            elif column == SOURCE_PROVIDER_COLUMN:
+                stats[column] = SOURCE_PROVIDER_UFCSTATS
+            else:
+                stats[column] = None
+    for result_column in ("red_fighter_result", "blue_fighter_result"):
+        if result_column not in stats.columns:
+            stats[result_column] = None
+    if "event_date" in stats.columns:
+        stats["event_date"] = stats["event_date"].apply(
+            _safe_normalize_event_date_value
+        )
+    for fighter_name_col in ("red_fighter_name", "blue_fighter_name"):
+        if fighter_name_col in stats.columns:
+            stats[fighter_name_col] = stats[fighter_name_col].apply(
+                lambda value: value.upper() if isinstance(value, str) else value
+            )
+    if not had_identity_columns and allow_legacy_fallback:
+        stats[IDENTITY_STATUS_COLUMN] = IdentityStatus.LEGACY_FALLBACK.value
+
+    if "fight_outcome" not in stats.columns:
+        stats["fight_outcome"] = pd.Series(
+            [None] * len(stats), index=stats.index, dtype=object
+        )
+    derived_outcomes: list[object] = []
+    for index in stats.index:
+        existing = stats.at[index, "fight_outcome"]
+        if not _outcome_is_missing(existing):
+            derived_outcomes.append(existing)
+            continue
+        try:
+            derived = derive_fight_outcome(
+                stats.at[index, "red_fighter_result"],
+                stats.at[index, "blue_fighter_result"],
+            )
+        except (TypeError, ValueError):
+            derived = existing
+        derived_outcomes.append(derived)
+    stats["fight_outcome"] = derived_outcomes
+    return stats
+
+
+def build_processed_all_bouts_with_quality(
+    fights_stats: pd.DataFrame,
+    athlete_stats: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Build the processed all-bouts view plus excluded validation quarantine rows."""
+
+    prepared = _prepare_fights_for_validation(fights_stats)
+    validation = validate_fight_totals(prepared)
+    annotated = validation.annotated
+
+    quarantined_mask = annotated[RECORD_STATE_COLUMN] == RecordState.QUARANTINED.value
+    quarantined = _append_contract_columns(
+        annotated.loc[quarantined_mask].copy(),
+        list(OUTPUT_IDENTITY_COLUMN_ORDER),
+    )
+    trusted = annotated.loc[~quarantined_mask].copy()
+
+    stats = prepare_fights_stats(trusted)
+    stats = merge_athlete_stats(stats, athlete_stats)
+    stats = replace_placeholders(stats)
+    stats = standardize_numeric_columns(stats)
+    stats = add_winner_column(stats)
+    stats = _append_contract_columns(stats, list(OUTPUT_IDENTITY_COLUMN_ORDER))
+    return stats, quarantined
+
+
 def build_processed_all_bouts(
     fights_stats: pd.DataFrame, athlete_stats: pd.DataFrame
 ) -> pd.DataFrame:
     """Build the processed all-bouts view that preserves red/blue columns."""
 
-    stats = prepare_fights_stats(fights_stats)
-    stats = merge_athlete_stats(stats, athlete_stats)
-    stats = replace_placeholders(stats)
-    stats = standardize_numeric_columns(stats)
-    return add_winner_column(stats)
+    processed, _ = build_processed_all_bouts_with_quality(fights_stats, athlete_stats)
+    return processed
 
 
 def rename_condition(column: str) -> str:
@@ -571,15 +853,44 @@ def deltafy_data(stats: pd.DataFrame) -> pd.DataFrame:
     return stats.drop(columns=cols_to_drop)
 
 
+def _has_stable_identity(stats: pd.DataFrame) -> bool:
+    if IDENTITY_STATUS_COLUMN in stats.columns:
+        if (stats[IDENTITY_STATUS_COLUMN] == IdentityStatus.STABLE.value).any():
+            return True
+    if FIGHT_ID_COLUMN in stats.columns:
+        return bool(stats[FIGHT_ID_COLUMN].map(is_valid_fight_id).any())
+    return False
+
+
 def build_processed_decisive_only(all_bouts_stats: pd.DataFrame) -> pd.DataFrame:
     """Build the winner/loser analytical view from the all-bouts processed dataset."""
 
     stats = all_bouts_stats.loc[all_bouts_stats["fight_outcome"].isin(DECISIVE_OUTCOMES)].copy()
+    carry_identity = _has_stable_identity(stats)
+    if carry_identity:
+        corner_columns = {
+            "red_corner_id": RED_FIGHTER_ID_COLUMN,
+            "blue_corner_id": BLUE_FIGHTER_ID_COLUMN,
+            "red_corner_url": "red_fighter_url",
+            "blue_corner_url": "blue_fighter_url",
+        }
+        for target, source in corner_columns.items():
+            if source in stats.columns:
+                stats[target] = stats[source]
+    else:
+        identity_columns = list(IDENTITY_PROVENANCE_COLUMNS) + list(QUALITY_COLUMNS)
+        stats = stats.drop(columns=identity_columns, errors="ignore")
+
     stats = stats.drop(columns=["red_fighter_result", "blue_fighter_result", "fight_outcome"], errors="ignore")
     cols_order = [rename_condition(column) for column in stats.columns]
     stats = set_winner_n_loser(stats)
     stats = stats.loc[:, cols_order]
     stats = deltafy_data(stats)
+    if carry_identity:
+        return reorder_columns(
+            stats,
+            LEGACY_PROCESSED_COLUMN_ORDER + list(DECISIVE_IDENTITY_COLUMN_ORDER),
+        )
     return reorder_columns(stats, LEGACY_PROCESSED_COLUMN_ORDER)
 
 
@@ -588,13 +899,20 @@ def build_merged_stats_scorecards(
 ) -> pd.DataFrame:
     """Build the raw all-bouts stats plus scorecards export."""
 
-    fights_stats = ensure_fight_outcome(fights_stats)
-    return pd.merge(
+    prepared = _prepare_fights_for_validation(fights_stats)
+    validation = validate_fight_totals(prepared)
+    annotated = validation.annotated
+    trusted = annotated.loc[
+        annotated[RECORD_STATE_COLUMN] != RecordState.QUARANTINED.value
+    ].copy()
+    fights_stats = ensure_fight_outcome(trusted)
+    merged = pd.merge(
         fights_stats,
         scorecards,
         how="left",
         on=["red_fighter_name", "blue_fighter_name", "event_date"],
     )
+    return _append_contract_columns(merged, list(OUTPUT_IDENTITY_COLUMN_ORDER))
 
 
 def load_csv(path: Path, sep: str = ";") -> pd.DataFrame:

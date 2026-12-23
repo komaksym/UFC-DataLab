@@ -1,17 +1,59 @@
-import re
+import importlib
+import json
 import logging
-from typing import List, Optional
-from dataclasses import dataclass
-from pathlib import Path
-import pandas as pd
-from paddleocr import PaddleOCR
-from tqdm import tqdm
+from dataclasses import dataclass, field
 from multiprocessing import Pool
-from config import PathConfig
-from dataclasses import field
+from pathlib import Path
+from typing import Callable, List, Optional, Sequence
+
+import pandas as pd  # type: ignore[import-untyped]
+from tqdm import tqdm
+
+if __package__:
+    from .config import MIN_TOKEN_CONFIDENCE, PARSER_VERSION, PathConfig
+    from .observations import (
+        STATE_QUARANTINED,
+        ScorecardObservation,
+        build_observation_from_ocr_result,
+        build_parse_failure_observation,
+        extract_date,
+        is_total_text,
+        parse_judge_score,
+    )
+else:  # pragma: no cover - direct script execution
+    from config import (  # type: ignore[import-not-found, no-redef]
+        MIN_TOKEN_CONFIDENCE,
+        PARSER_VERSION,
+        PathConfig,
+    )
+    from observations import (  # type: ignore[import-not-found, no-redef]
+        STATE_QUARANTINED,
+        ScorecardObservation,
+        build_observation_from_ocr_result,
+        build_parse_failure_observation,
+        extract_date,
+        is_total_text,
+        parse_judge_score,
+    )
 
 
 DEFAULT_NUM_WORKERS = 8
+
+__all__ = [
+    "DEFAULT_NUM_WORKERS",
+    "FightData",
+    "MIN_TOKEN_CONFIDENCE",
+    "PARSER_VERSION",
+    "extract_date",
+    "is_total_text",
+    "parse_image",
+    "parse_image_observation",
+    "process_scorecard_observations",
+    "process_scorecards",
+    "read_images",
+    "save_observations",
+    "save_results",
+]
 
 
 @dataclass
@@ -36,92 +78,90 @@ class FightData:
         ]
 
     def validate(self) -> bool:
-        """Validates fight data
-        Fails if the points is not of length 3, a name doesn't exist
-        or the data is neither a complete number nor just empty placeholder"""
+        """Validate names, date, and equal-length numeric judge-score vectors.
+
+        Judge-score vectors are variable-length; both fighters must have the
+        same number of numeric totals with no placeholders.
+        """
 
         try:
-            if (
-                len(self.red_fighter_total_pts) != 3
-                or len(self.blue_fighter_total_pts) != 3
-                or self.red_fighter_name == "-"
-                or self.blue_fighter_name == "-"
-                or not all(
-                    p.isdigit() or p == "-" for p in self.red_fighter_total_pts + self.blue_fighter_total_pts
-                )
+            if not _is_present_value(self.red_fighter_name) or not _is_present_value(
+                self.blue_fighter_name
             ):
                 return False
-            return True
+            if not _is_present_value(self.date):
+                return False
+            red_pts = self.red_fighter_total_pts
+            blue_pts = self.blue_fighter_total_pts
+            if not red_pts or len(red_pts) != len(blue_pts):
+                return False
+            return all(parse_judge_score(score) is not None for score in [*red_pts, *blue_pts])
 
         except Exception as e:
             logging.error(f"Validation failed: {str(e)}")
             return False
 
 
-def parse_image(image_path: str) -> FightData:
-    """Parse the image. Extract names, date of the fight, scores from the scorecard."""
+def _is_present_value(value: str) -> bool:
+    return bool(value and value.strip() and value.strip() != "-")
+
+
+def _run_paddleocr(image_path: str) -> object:
+    """Run PaddleOCR lazily so importing this module does not require it."""
+
+    paddleocr_module = importlib.import_module("paddleocr")
+    paddleocr_cls = getattr(paddleocr_module, "PaddleOCR")
+    ocr = paddleocr_cls(use_angle_cls=False, lang="en")
+    return ocr.ocr(image_path, cls=False)
+
+
+def parse_image_observation(
+    image_path: str,
+    *,
+    ocr_runner: Optional[Callable[[str], object]] = None,
+) -> ScorecardObservation:
+    """Parse an image into an auditable observation.
+
+    OCR engine failures and malformed OCR output are returned as quarantined
+    observations instead of raising, so raw evidence stays reviewable.
+    """
 
     try:
-        # Defining ocr engine object
-        ocr = PaddleOCR(use_angle_cls=False, lang="en")
-        result = ocr.ocr(image_path, cls=False)
+        raw_result = ocr_runner(image_path) if ocr_runner is not None else _run_paddleocr(image_path)
+    except Exception as exc:
+        return build_parse_failure_observation(
+            image_path,
+            f"OCR engine failed for {image_path}: {type(exc).__name__}: {exc}",
+        )
+    return build_observation_from_ocr_result(image_path, raw_result)
 
-        # Fight data object
-        fight_data = FightData()
 
-        if not result:
-            raise ValueError(f"No OCR results for image: {image_path}")
+def parse_image(image_path: str) -> FightData:
+    """Parse the image into the legacy FightData container.
 
-        for res in result:
-            for idx, item in enumerate(res):
-                text = item[1][0]
-                # Extract fighter names
-                if text.lower() == "vs.":
-                    fight_data.red_fighter_name = res[idx - 1][1][0]
-                    fight_data.blue_fighter_name = res[idx + 1][1][0]
+    Raises ValueError when the observation is quarantined so the legacy batch
+    path fails loudly; use parse_image_observation for reviewable failures.
+    """
 
-                # Extract date
-                elif date := extract_date(text):
-                    fight_data.date = date
+    observation = parse_image_observation(image_path)
+    if observation.record_state == STATE_QUARANTINED:
+        failed_codes = ", ".join(observation.failed_check_codes) or "unknown"
+        detail = observation.parse_error or "observation failed validation checks"
+        raise ValueError(f"Error processing {image_path}: {detail} [{failed_codes}]")
 
-                # Extract total points
-                elif is_total_text(text):
-                    total_points_red = res[idx - 1][1][0]
-                    total_points_blue = res[idx + 1][1][0]
-
-                    if total_points_red.lower() == "total" or total_points_blue.lower() == "total":
-                        fight_data.red_fighter_total_pts.append("-")
-                        fight_data.blue_fighter_total_pts.append("-")
-                    else:
-                        fight_data.red_fighter_total_pts.append(total_points_red)
-                        fight_data.blue_fighter_total_pts.append(total_points_blue)
-
-        if not fight_data.validate():
-            raise ValueError("Fight data validation failed.")
-
-        return fight_data
-
-    except Exception as e:
-        raise ValueError(f"Error processing {image_path}: {str(e)}")
+    return FightData(
+        red_fighter_name=observation.red_fighter_name or "-",
+        blue_fighter_name=observation.blue_fighter_name or "-",
+        date=observation.raw_date or "-",
+        red_fighter_total_pts=list(observation.red_judge_totals),
+        blue_fighter_total_pts=list(observation.blue_judge_totals),
+    )
 
 
 def read_images(folder_path: Path) -> List[str]:
     """Read image paths from a folder."""
 
     return [str(file) for file in folder_path.glob("*.jpg")]
-
-
-def extract_date(text: str) -> Optional[str]:
-    """Extract date from text using regex."""
-
-    date_match = re.findall(r"(\d+\/\d+\/\d+)", text)
-    return date_match[0] if date_match else None
-
-
-def is_total_text(text: str) -> bool:
-    """Check if text represents 'total'."""
-
-    return sum(1 for w, t in zip(text.lower(), "total") if w != t) < 2 and 4 <= len(text) <= 5
 
 
 def save_results(collected_results: List[FightData], save_path: Path) -> pd.DataFrame:
@@ -146,6 +186,53 @@ def save_results(collected_results: List[FightData], save_path: Path) -> pd.Data
     logging.info(f"Results saved to {output_path}")
 
     return results_df
+
+
+def save_observations(
+    observations: Sequence[ScorecardObservation],
+    save_path: Path,
+) -> Path:
+    """Write auditable observations as deterministic JSON Lines."""
+
+    output_path = Path(save_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", encoding="utf-8") as handle:
+        for observation in observations:
+            handle.write(json.dumps(observation.to_dict(), ensure_ascii=False, sort_keys=True))
+            handle.write("\n")
+    logging.info(f"Observations saved to {output_path}")
+    return output_path
+
+
+def process_scorecard_observations(
+    input_path: Path,
+    output_path: Optional[Path] = None,
+    num_workers: int = DEFAULT_NUM_WORKERS,
+) -> List[ScorecardObservation]:
+    """Parse every scorecard image into reviewable observations."""
+
+    try:
+        images: List[str] = read_images(input_path)
+        logging.info(f"Found {len(images)} images to process")
+    except Exception:
+        raise ValueError(f"Error reading images at {input_path}")
+
+    if num_workers > 1 and len(images) > 1:
+        with Pool(num_workers) as pool:
+            observations = [
+                result
+                for result in tqdm(
+                    pool.imap(parse_image_observation, images),
+                    total=len(images),
+                    desc="Processing images",
+                )
+            ]
+    else:
+        observations = [parse_image_observation(image) for image in tqdm(images, desc="Processing images")]
+
+    if output_path is not None:
+        save_observations(observations, output_path)
+    return observations
 
 
 def process_scorecards(
