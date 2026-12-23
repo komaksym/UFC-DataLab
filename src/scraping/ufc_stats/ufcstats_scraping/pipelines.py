@@ -12,6 +12,8 @@ from typing import Any, Dict, List
 
 from itemadapter import ItemAdapter
 
+from .items import RoundData
+
 
 logger = logging.getLogger(__name__)
 
@@ -66,8 +68,11 @@ class StatsPipeline:
         self.items_processed = 0
         self.errors = 0
 
-    def process_item(self, item, spider: Any) -> Dict[str, Any]:
+    def process_item(self, item, spider: Any) -> Any:
         """Process and clean scraped UFC fight data."""
+
+        if isinstance(item, RoundData):
+            return self.process_round_item(item)
 
         try:
             adapter = ItemAdapter(item)
@@ -93,6 +98,28 @@ class StatsPipeline:
             logger.error(f"Error processing item: {str(e)}")
             raise
 
+    def process_round_item(self, item: RoundData) -> RoundData:
+        """Clean raw per-round text without certifying, clipping, or repairing values."""
+
+        try:
+            adapter = ItemAdapter(item)
+            self.clean_text_fields(adapter)
+            self.apply_provenance_defaults(adapter)
+            self.items_processed += 1
+            return item
+        except Exception as e:
+            self.errors += 1
+            logger.error(f"Error processing round item: {str(e)}")
+            raise
+
+    def apply_provenance_defaults(self, adapter: ItemAdapter) -> None:
+        if adapter.get("red_corner") in {None, "", "-"}:
+            adapter["red_corner"] = "red"
+        if adapter.get("blue_corner") in {None, "", "-"}:
+            adapter["blue_corner"] = "blue"
+        if adapter.get("source_provider") in {None, "", "-"}:
+            adapter["source_provider"] = "ufcstats"
+
     def validate_data(self, adapter: ItemAdapter) -> bool:
         """Validate critical data fields."""
 
@@ -117,12 +144,7 @@ class StatsPipeline:
         never receive ``legacy_fallback`` (reserved for pre-ID historical rows).
         """
 
-        if adapter.get("red_corner") in {None, "", "-"}:
-            adapter["red_corner"] = "red"
-        if adapter.get("blue_corner") in {None, "", "-"}:
-            adapter["blue_corner"] = "blue"
-        if adapter.get("source_provider") in {None, "", "-"}:
-            adapter["source_provider"] = "ufcstats"
+        self.apply_provenance_defaults(adapter)
 
         fight_id = adapter.get("fight_id", "-")
         checks: List[Dict[str, str]] = []

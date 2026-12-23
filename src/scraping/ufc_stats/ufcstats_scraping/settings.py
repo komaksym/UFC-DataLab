@@ -103,5 +103,12 @@ FEEDS = {
         'format': 'json',
         'encoding': 'utf8',
         'store_empty': False,
+        'item_classes': ['ufcstats_scraping.items.FightData'],
+    },
+    'fight_rounds.json': {
+        'format': 'json',
+        'encoding': 'utf8',
+        'store_empty': False,
+        'item_classes': ['ufcstats_scraping.items.RoundData'],
     },
 }
