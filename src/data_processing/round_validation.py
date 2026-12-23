@@ -16,6 +16,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from .fidelity_contract import is_valid_identifier
+
 CHECK_PASS = "pass"
 CHECK_FAIL = "fail"
 CHECK_NOT_CHECKED = "not_checked"
@@ -369,10 +371,19 @@ def _parse_control_seconds(value: object) -> int:
         if re.fullmatch(r"\d+", text):
             seconds = int(text)
         else:
-            match = re.fullmatch(r"(\d+):([0-5]\d)", text)
-            if not match:
-                raise ValueError(f"malformed control time: {value!r}")
-            seconds = int(match.group(1)) * 60 + int(match.group(2))
+            hhmmss = re.fullmatch(r"(\d+):(\d{2}):(\d{2})", text)
+            if hhmmss is not None:
+                hours = int(hhmmss.group(1))
+                minutes = int(hhmmss.group(2))
+                secs = int(hhmmss.group(3))
+                if minutes >= 60 or secs >= 60:
+                    raise ValueError(f"malformed control time: {value!r}")
+                seconds = hours * 3600 + minutes * 60 + secs
+            else:
+                match = re.fullmatch(r"(\d+):([0-5]\d)", text)
+                if not match:
+                    raise ValueError(f"malformed control time: {value!r}")
+                seconds = int(match.group(1)) * 60 + int(match.group(2))
     else:
         seconds = _coerce_int(value)
     if seconds < 0:
@@ -789,7 +800,7 @@ def validate_round_set(
 
     stable_id = (
         fight_id.strip()
-        if isinstance(fight_id, str) and fight_id.strip()
+        if isinstance(fight_id, str) and is_valid_identifier(fight_id)
         else None
     )
 

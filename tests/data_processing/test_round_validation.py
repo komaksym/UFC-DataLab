@@ -315,6 +315,35 @@ def test_missing_or_untrusted_fight_id_quarantines_without_surviving_rows() -> N
     assert "propagated" in (identity_untrusted.detail or "")
 
 
+@pytest.mark.parametrize(
+    "placeholder_fight_id",
+    ["nan", "None", "null", "-", "--", "N/A", "", "   "],
+)
+def test_placeholder_fight_id_is_rejected_and_never_certified(
+    placeholder_fight_id: str,
+) -> None:
+    rows = make_rounds(3, fight_id=placeholder_fight_id)
+
+    result = validate_round_set(
+        placeholder_fight_id,
+        rows,
+        finish_round=3,
+        scheduled_rounds=3,
+        finish_method="Decision - Unanimous",
+    )
+
+    assert result.status == STATUS_INVALID
+    assert result.record_state == RECORD_QUARANTINED
+    assert result.validated_rounds == ()
+    identity = _check(result.checks, ROUND_FIGHT_ID_REQUIRED)
+    assert identity.result == CHECK_FAIL
+    assert identity.severity == SEVERITY_HARD
+    assert "stable fight_id is required" in (identity.detail or "")
+    assert len(result.quarantine) == 1
+    assert result.quarantine[0].check_code == ROUND_FIGHT_ID_REQUIRED
+    assert result.quarantine[0].observed["rounds"] == rows
+
+
 def test_row_fight_id_mismatch_is_a_hard_identity_failure() -> None:
     rows = make_rounds(3)
     rows[1]["fight_id"] = "fight-2"
@@ -477,6 +506,9 @@ def test_zero_activity_preserves_reported_zero_and_unavailable_placeholder() -> 
         ({"red": {"KD": -1}}, ROUND_COUNT_VALID),
         ({"red": {"sub_att": "1.5"}}, ROUND_COUNT_VALID),
         ({"red": {"ctrl": "1:75"}}, ROUND_CONTROL_TIME_VALID),
+        ({"red": {"ctrl": "1:60:00"}}, ROUND_CONTROL_TIME_VALID),
+        ({"red": {"ctrl": "1:00:60"}}, ROUND_CONTROL_TIME_VALID),
+        ({"red": {"ctrl": "1:02:3"}}, ROUND_CONTROL_TIME_VALID),
         ({"red": {"ctrl": 12.5}}, ROUND_CONTROL_TIME_VALID),
         ({"red": {"sig_str_pct": 75}}, ROUND_PERCENTAGE_VALID),
         ({"red": {"TD_pct": 150}}, ROUND_PERCENTAGE_VALID),
@@ -507,6 +539,35 @@ def test_impossible_or_malformed_round_values_invalidate_the_set(
     assert failed.severity == SEVERITY_HARD
     assert any(record.check_code == expected_code for record in result.quarantine)
     assert all(record.observed["rounds"] == rows for record in result.quarantine)
+
+
+@pytest.mark.parametrize(
+    ("control", "expected_seconds"),
+    [
+        ("1:02:03", 3723),
+        ("0:00:59", 59),
+        ("2:03", 123),
+        ("90", 90),
+    ],
+)
+def test_control_time_accepts_hh_mm_ss_and_mm_ss(
+    control: str,
+    expected_seconds: int,
+) -> None:
+    row = make_round_row(1, red={"ctrl": control}, blue={"ctrl": "0:00"})
+
+    result = validate_round_set(
+        "fight-1",
+        [row],
+        finish_round=1,
+        scheduled_rounds=3,
+        finish_method="KO/TKO",
+    )
+
+    assert result.status == STATUS_RECONCILED
+    assert result.record_state == RECORD_VALID
+    assert result.validated_rounds[0].red.control_seconds == expected_seconds
+    assert _check(result.checks, ROUND_CONTROL_TIME_VALID).result == CHECK_PASS
 
 
 def test_missing_required_round_field_is_a_structural_hard_failure() -> None:

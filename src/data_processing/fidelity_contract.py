@@ -940,7 +940,9 @@ RESULT_ALIASES: dict[str, str] = {
     "NO-CONTEST": "NC",
 }
 
-MISSING_IDENTIFIERS = frozenset({"", "-", "--", "---", "none", "nan", "null", "<na>"})
+MISSING_IDENTIFIERS = frozenset(
+    {"", "-", "--", "---", "none", "nan", "null", "n/a", "na", "<na>"}
+)
 
 
 def is_missing_value(value: object) -> bool:

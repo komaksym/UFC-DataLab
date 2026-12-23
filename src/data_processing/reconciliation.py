@@ -13,6 +13,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .fidelity_contract import IDENTITY_CHECK_CODES, CheckCode, is_valid_identifier
 from .round_validation import (
     CHECK_FAIL,
     CHECK_NOT_CHECKED,
@@ -49,6 +50,15 @@ ROUND_TOTAL_RECONCILIATION = "ROUND_TOTAL_RECONCILIATION"
 FIGHT_TOTAL_METRIC_VALID = "FIGHT_TOTAL_METRIC_VALID"
 FIGHT_TOTAL_IDENTITY_MATCH = "FIGHT_TOTAL_IDENTITY_MATCH"
 FIGHT_IDENTITY_TRUSTED = "FIGHT_IDENTITY_TRUSTED"
+
+_UPSTREAM_IDENTITY_FAILURE_CODES = frozenset(
+    {
+        *(code.value for code in IDENTITY_CHECK_CODES),
+        CheckCode.IDENTITY_STATUS_VALID.value,
+        FIGHT_TOTAL_IDENTITY_MATCH,
+        FIGHT_IDENTITY_TRUSTED,
+    }
+)
 
 CERTIFIED_ROUND_STATUSES = frozenset(
     {STATUS_RECONCILED, STATUS_RECONCILED_WITH_NOT_CHECKED}
@@ -137,7 +147,7 @@ class FightReconciliation:
 
 
 def _stable_id(value: object) -> str | None:
-    if isinstance(value, str) and value.strip():
+    if isinstance(value, str) and is_valid_identifier(value):
         return value.strip()
     return None
 
@@ -326,6 +336,13 @@ def reconcile_fight(
     """Reconcile one fight total against its complete round set."""
 
     upstream_checks = tuple(fight_total_checks)
+    upstream_identity_failure = any(
+        check.result == CHECK_FAIL
+        and check.severity == SEVERITY_HARD
+        and check.code in _UPSTREAM_IDENTITY_FAILURE_CODES
+        for check in upstream_checks
+    )
+    identity_trusted = fight_identity_trusted and not upstream_identity_failure
     total_mapping: Mapping[str, Any] = (
         fight_total if isinstance(fight_total, Mapping) else {}
     )
@@ -345,7 +362,7 @@ def reconcile_fight(
     round_stable_id = _stable_id(round_set.fight_id)
 
     identity_checks: list[Check] = []
-    if not fight_identity_trusted:
+    if not identity_trusted:
         identity_checks.append(
             _check_fail(
                 FIGHT_IDENTITY_TRUSTED,

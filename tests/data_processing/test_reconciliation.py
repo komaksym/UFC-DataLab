@@ -25,6 +25,7 @@ from src.data_processing.round_validation import (
     RECORD_QUARANTINED,
     RECORD_VALID,
     RECORD_WARNING,
+    ROUND_FIGHT_ID_REQUIRED,
     ROUND_FINISH_WITHIN_SCHEDULE,
     SEVERITY_HARD,
     SEVERITY_WARNING,
@@ -898,6 +899,191 @@ def test_fight_identity_failure_propagates_to_round_set_and_quarantines_both() -
     assert empty_id.round_set_record_state == RECORD_QUARANTINED
     assert empty_id.certified_rounds == ()
     assert _check(empty_id.checks, FIGHT_TOTAL_IDENTITY_MATCH).result == CHECK_FAIL
+
+
+@pytest.mark.parametrize(
+    "placeholder_fight_id",
+    ["nan", "None", "null", "-", "--", "N/A", "", "   "],
+)
+def test_placeholder_total_fight_id_quarantines_both_grains(
+    placeholder_fight_id: str,
+) -> None:
+    rows = make_rounds(3)
+    round_set = make_valid_round_set(rows)
+    total = make_fight_total(rows, fight_id=placeholder_fight_id)
+
+    result = reconcile_fight(total, round_set)
+
+    assert result.round_reconciliation_status == STATUS_INVALID
+    assert result.fight_total_record_state == RECORD_QUARANTINED
+    assert result.round_set_record_state == RECORD_QUARANTINED
+    assert result.fight_id == "fight-1"
+    assert result.certified_rounds == ()
+    assert certified_round_rows([result]) == ()
+    assert not result.fight_total_included
+    assert not result.certified_rounds_included
+    identity = _check(result.checks, FIGHT_TOTAL_IDENTITY_MATCH)
+    assert identity.result == CHECK_FAIL
+    assert identity.severity == SEVERITY_HARD
+    assert "lacks stable fight_id" in (identity.detail or "")
+    assert {
+        record.record_type
+        for record in result.quarantine
+        if record.check_code == FIGHT_TOTAL_IDENTITY_MATCH
+    } == {"fight_total", "round_set"}
+
+
+@pytest.mark.parametrize(
+    "placeholder_fight_id",
+    ["nan", "None", "null", "-", "--", "N/A", "", "   "],
+)
+def test_placeholder_round_set_fight_id_is_rejected_and_never_certified(
+    placeholder_fight_id: str,
+) -> None:
+    rows = make_rounds(3, fight_id=placeholder_fight_id)
+    round_set = validate_round_set(
+        placeholder_fight_id,
+        rows,
+        finish_round=3,
+        scheduled_rounds=3,
+        finish_method="Decision - Unanimous",
+    )
+
+    result = reconcile_fight(
+        make_fight_total(rows, fight_id=placeholder_fight_id), round_set
+    )
+
+    assert result.round_reconciliation_status == STATUS_INVALID
+    assert result.fight_total_record_state == RECORD_QUARANTINED
+    assert result.round_set_record_state == RECORD_QUARANTINED
+    assert result.fight_id is None
+    assert result.certified_rounds == ()
+    assert certified_round_rows([result]) == ()
+    assert not result.fight_total_included
+    assert not result.certified_rounds_included
+    identity = _check(result.checks, FIGHT_TOTAL_IDENTITY_MATCH)
+    assert identity.result == CHECK_FAIL
+    assert identity.severity == SEVERITY_HARD
+    assert {
+        record.record_type
+        for record in result.quarantine
+        if record.check_code == FIGHT_TOTAL_IDENTITY_MATCH
+    } == {"fight_total", "round_set"}
+    assert any(
+        record.record_type == "round_set"
+        and record.check_code == ROUND_FIGHT_ID_REQUIRED
+        for record in result.quarantine
+    )
+
+    matched_result = reconcile_fight(
+        make_fight_total(rows, fight_id="fight-1"), round_set
+    )
+
+    assert matched_result.round_reconciliation_status == STATUS_INVALID
+    assert matched_result.fight_total_record_state == RECORD_QUARANTINED
+    assert matched_result.round_set_record_state == RECORD_QUARANTINED
+    assert matched_result.certified_rounds == ()
+    assert not matched_result.certified_rounds_included
+    assert "round set lacks stable fight_id" in (
+        _check(matched_result.checks, FIGHT_TOTAL_IDENTITY_MATCH).detail or ""
+    )
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "FIGHT_ID_REQUIRED",
+        "FIGHT_ID_CONFLICT",
+        "EVENT_ID_REQUIRED",
+        "IDENTITY_STATUS_VALID",
+    ],
+)
+def test_upstream_identity_hard_failure_untrusts_identity(
+    code: str,
+) -> None:
+    rows = make_rounds(3)
+    round_set = make_valid_round_set(rows)
+    total = make_fight_total(rows)
+    upstream = (
+        Check(
+            code=code,
+            severity=SEVERITY_HARD,
+            result=CHECK_FAIL,
+            detail="upstream identity failure",
+        ),
+    )
+
+    result = reconcile_fight(total, round_set, fight_total_checks=upstream)
+
+    assert result.round_reconciliation_status == STATUS_INVALID
+    assert result.fight_total_record_state == RECORD_QUARANTINED
+    assert result.round_set_record_state == RECORD_QUARANTINED
+    assert result.certified_rounds == ()
+    assert certified_round_rows([result]) == ()
+    assert not result.fight_total_included
+    assert not result.certified_rounds_included
+    trusted = _check(result.checks, FIGHT_IDENTITY_TRUSTED)
+    assert trusted.result == CHECK_FAIL
+    assert trusted.severity == SEVERITY_HARD
+    assert _check(result.checks, FIGHT_TOTAL_IDENTITY_MATCH).result == CHECK_PASS
+    round_codes = {
+        record.check_code
+        for record in result.quarantine
+        if record.record_type == "round_set"
+    }
+    assert FIGHT_IDENTITY_TRUSTED in round_codes
+    total_codes = {
+        record.check_code
+        for record in result.quarantine
+        if record.record_type == "fight_total"
+    }
+    assert {FIGHT_IDENTITY_TRUSTED, code} <= total_codes
+    assert FIGHT_TOTAL_METRIC_VALID not in total_codes
+
+
+def test_warning_identity_upstream_check_does_not_untrust_identity() -> None:
+    rows = make_rounds(3)
+    round_set = make_valid_round_set(rows)
+    warning = (
+        Check(
+            code="IDENTITY_LEGACY_FALLBACK",
+            severity=SEVERITY_WARNING,
+            result=CHECK_FAIL,
+            detail="legacy fallback requires review",
+        ),
+    )
+
+    result = reconcile_fight(
+        make_fight_total(rows), round_set, fight_total_checks=warning
+    )
+
+    assert result.round_reconciliation_status == STATUS_RECONCILED
+    assert result.fight_total_record_state == RECORD_WARNING
+    assert result.round_set_record_state == RECORD_VALID
+    assert result.certified_rounds == round_set.validated_rounds
+    assert all(check.code != FIGHT_IDENTITY_TRUSTED for check in result.checks)
+
+
+def test_control_time_hh_mm_ss_reconciles_with_round_sums() -> None:
+    rows = make_rounds(3)
+    round_set = make_valid_round_set(rows)
+    total = make_fight_total(
+        rows,
+        overrides={
+            "red_fighter_ctrl": "0:04:30",
+            "blue_fighter_ctrl": "0:02:15",
+        },
+    )
+
+    result = reconcile_fight(total, round_set)
+
+    assert result.round_reconciliation_status == STATUS_RECONCILED
+    assert result.fight_total_record_state == RECORD_VALID
+    assert result.round_set_record_state == RECORD_VALID
+    assert result.certified_rounds == round_set.validated_rounds
+    assert _check(result.checks, FIGHT_TOTAL_METRIC_VALID).result == CHECK_PASS
+    assert _check(result.checks, ROUND_TOTAL_RECONCILIATION).result == CHECK_PASS
+    assert result.quarantine == ()
 
 
 def test_certified_round_output_excludes_incomplete_invalid_and_mismatched_sets() -> None:

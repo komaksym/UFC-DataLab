@@ -229,7 +229,18 @@ def test_quarantine_record_schema_and_builder() -> None:
 def test_identity_helpers_and_result_markers() -> None:
     assert is_valid_identifier("abc123def4567890")
     assert is_valid_fight_id("07f72a2a7591b409")
-    for missing in (None, "", "-", "---", "nan", float("nan")):
+    for missing in (
+        None,
+        "",
+        "-",
+        "--",
+        "---",
+        "nan",
+        "None",
+        "null",
+        "N/A",
+        float("nan"),
+    ):
         assert not is_valid_identifier(missing)
 
     row = {
