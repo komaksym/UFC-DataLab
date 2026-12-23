@@ -5,6 +5,7 @@ import pytest
 
 from src.data_processing.fidelity_contract import (
     CHECK_DEFINITIONS,
+    IDENTITY_PROVENANCE_COLUMNS,
     QUALITY_COLUMNS,
     check_severity,
     deserialize_checks,
@@ -23,9 +24,22 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def load_sample_raw_stats() -> pd.DataFrame:
-    """Load a small raw-stats sample and force decisive/draw/no-contest variants."""
+    """Load a small pre-ID raw-stats sample with decisive/draw/NC variants.
 
-    raw_stats = pd.read_csv(PROJECT_ROOT / "data/stats/stats_raw.csv", sep=";").head(3).copy()
+    The tracked raw file is now a mixed frame containing refreshed stable-ID
+    rows plus legacy rows.  These focused unit tests exercise the legacy raw
+    schema and build their own synthetic identity columns via ``_with_identity``,
+    so select the first three legacy rows and drop appended contract columns.
+    """
+
+    raw_stats = pd.read_csv(
+        PROJECT_ROOT / "data/stats/stats_raw.csv", sep=";", nrows=3
+    ).copy()
+    contract_columns = [
+        *IDENTITY_PROVENANCE_COLUMNS,
+        "identity_status",
+    ]
+    raw_stats = raw_stats.drop(columns=contract_columns, errors="ignore")
     raw_stats.loc[0, ["red_fighter_result", "blue_fighter_result"]] = ["W", "L"]
     raw_stats.loc[1, ["red_fighter_result", "blue_fighter_result"]] = ["D", "D"]
     raw_stats.loc[1, ["method", "round", "time"]] = ["Decision - Split", 3, "5:00"]
