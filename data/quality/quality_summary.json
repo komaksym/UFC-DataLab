@@ -1,0 +1,536 @@
+{
+  "accounting": {
+    "checks": [
+      {
+        "detail": "raw_observations == coalesced_identical_duplicates + annotated_records",
+        "name": "fight_raw_observations_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "annotated_records == valid_records + warning_records + quarantined_records",
+        "name": "fight_record_states_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "trusted_records == valid_records + warning_records",
+        "name": "fight_trusted_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "trusted_records == annotated_records - quarantined_records",
+        "name": "fight_trusted_equals_annotated_minus_quarantined",
+        "passed": true
+      },
+      {
+        "detail": "output_all_bouts_rows == trusted_records",
+        "name": "all_bouts_rows_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "output_decisive_rows == red_win + blue_win trusted outcomes",
+        "name": "decisive_rows_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "sum(outcome_counts) == trusted_records",
+        "name": "fight_outcomes_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "sum(identity_status_counts) == annotated_records",
+        "name": "fight_identity_status_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "output_merged_rows == trusted_records",
+        "name": "merged_rows_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "sum(attachment_status_counts) == output_merged_rows",
+        "name": "merged_attachment_status_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "raw_observations == accepted_attached + coalesced_identical_duplicates + quarantined_observations",
+        "name": "scorecard_raw_observations_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "sum(match_status_counts) == raw_observations",
+        "name": "scorecard_match_status_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "scorecard accepted/merged attachment counts agree",
+        "name": "scorecard_merged_state_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "sum(orientation_counts) == attached merged rows",
+        "name": "scorecard_orientation_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "sum(round_reconciliation_status_counts) == annotated_records",
+        "name": "round_status_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "certified_round_sets == reconciled + reconciled_with_not_checked",
+        "name": "round_certified_sets_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "raw_round_observations == certified_round_rows + coalesced_identical_round_duplicates + uncertified_round_rows",
+        "name": "round_raw_rows_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "certified_output_rows == certified_round_rows",
+        "name": "round_certified_output_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "all round coverage counts are non-negative",
+        "name": "round_optional_counts_non_negative",
+        "passed": true
+      },
+      {
+        "detail": "sum(entries_by_record_type) == entries_total",
+        "name": "quarantine_type_entries_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "sum(entries_by_severity) == entries_total",
+        "name": "quarantine_severity_entries_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "quarantine covers every quarantined fight total and nothing else",
+        "name": "quarantine_fight_coverage",
+        "passed": true
+      },
+      {
+        "detail": "quarantine covers every quarantined or excluded round set",
+        "name": "quarantine_round_coverage",
+        "passed": true
+      },
+      {
+        "detail": "quarantine covers every quarantined scorecard observation",
+        "name": "quarantine_scorecard_coverage",
+        "passed": true
+      },
+      {
+        "detail": "failures_by_code reconciles with by_grain and severity totals",
+        "name": "check_failures_aggregate_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "not_checked_by_code reconciles with by_grain",
+        "name": "check_not_checked_aggregate_reconcile",
+        "passed": true
+      },
+      {
+        "detail": "benchmark sample, field, whole-record, and CI metrics reconcile",
+        "name": "ocr_benchmark_counts_reconcile",
+        "passed": true
+      }
+    ],
+    "reconciled": true
+  },
+  "checks": {
+    "by_grain": {
+      "fight_total": {
+        "failures_by_code": {
+          "DECISION_FINISH_ROUND": {
+            "hard": 0,
+            "total": 22,
+            "warning": 22
+          },
+          "FIGHT_TOTAL_METRIC_PRESENT": {
+            "hard": 0,
+            "total": 181,
+            "warning": 181
+          },
+          "IDENTITY_LEGACY_FALLBACK": {
+            "hard": 0,
+            "total": 8737,
+            "warning": 8737
+          },
+          "PERCENTAGE_MATCHES_COUNTS": {
+            "hard": 2,
+            "total": 2,
+            "warning": 0
+          }
+        },
+        "not_checked_by_code": {
+          "BLUE_FIGHTER_ID_REQUIRED": 8737,
+          "CONTROL_TIME_VALID": 181,
+          "CONTROL_TIME_WITHIN_DURATION": 181,
+          "DECISION_FINISH_ROUND": 4659,
+          "ELAPSED_TIME_WITHIN_ROUND": 29,
+          "EVENT_ID_REQUIRED": 8737,
+          "FIGHTER_IDS_DISTINCT": 8737,
+          "FIGHT_ID_CONFLICT": 8737,
+          "FIGHT_ID_REQUIRED": 8737,
+          "RED_FIGHTER_ID_REQUIRED": 8737,
+          "ROUND_WITHIN_SCHEDULE": 29,
+          "SCHEDULED_ROUNDS_AVAILABLE": 29,
+          "VALUE_NON_NEGATIVE": 181,
+          "ZERO_DENOMINATOR_PERCENTAGE": 3708
+        }
+      },
+      "round_set": {
+        "failures_by_code": {
+          "ROUND_TABLE_MISSING": {
+            "hard": 0,
+            "total": 8737,
+            "warning": 8737
+          }
+        },
+        "not_checked_by_code": {
+          "ROUND_CONTROL_TIME_VALID": 8737,
+          "ROUND_COUNT_VALID": 8737,
+          "ROUND_DECISION_FINISH_ROUND": 8737,
+          "ROUND_FIGHT_ID_REQUIRED": 8737,
+          "ROUND_FINISH_WITHIN_SCHEDULE": 8737,
+          "ROUND_KEY_UNIQUE": 8737,
+          "ROUND_NUMBER_VALID": 8737,
+          "ROUND_PAIR_PARSE": 8737,
+          "ROUND_PAIR_RANGE": 8737,
+          "ROUND_PERCENTAGE_VALID": 8737,
+          "ROUND_REQUIRED_FIELDS": 8737,
+          "ROUND_ROW_FIGHT_ID_MATCH": 8737,
+          "ROUND_ROW_MALFORMED": 8737,
+          "ROUND_SEQUENCE_COMPLETE": 8737,
+          "ROUND_SIG_STR_DECOMPOSITION": 8737,
+          "ROUND_TOTAL_RECONCILIATION": 8737
+        }
+      },
+      "scorecard_attachment": {
+        "failures_by_code": {
+          "SCORECARD_JUDGE_TOTALS_VALID": {
+            "hard": 533,
+            "total": 533,
+            "warning": 0
+          },
+          "SCORECARD_MATCH_UNIQUE": {
+            "hard": 2251,
+            "total": 2251,
+            "warning": 0
+          }
+        },
+        "not_checked_by_code": {}
+      }
+    },
+    "failures_by_code": {
+      "DECISION_FINISH_ROUND": {
+        "hard": 0,
+        "total": 22,
+        "warning": 22
+      },
+      "FIGHT_TOTAL_METRIC_PRESENT": {
+        "hard": 0,
+        "total": 181,
+        "warning": 181
+      },
+      "IDENTITY_LEGACY_FALLBACK": {
+        "hard": 0,
+        "total": 8737,
+        "warning": 8737
+      },
+      "PERCENTAGE_MATCHES_COUNTS": {
+        "hard": 2,
+        "total": 2,
+        "warning": 0
+      },
+      "ROUND_TABLE_MISSING": {
+        "hard": 0,
+        "total": 8737,
+        "warning": 8737
+      },
+      "SCORECARD_JUDGE_TOTALS_VALID": {
+        "hard": 533,
+        "total": 533,
+        "warning": 0
+      },
+      "SCORECARD_MATCH_UNIQUE": {
+        "hard": 2251,
+        "total": 2251,
+        "warning": 0
+      }
+    },
+    "not_checked_by_code": {
+      "BLUE_FIGHTER_ID_REQUIRED": 8737,
+      "CONTROL_TIME_VALID": 181,
+      "CONTROL_TIME_WITHIN_DURATION": 181,
+      "DECISION_FINISH_ROUND": 4659,
+      "ELAPSED_TIME_WITHIN_ROUND": 29,
+      "EVENT_ID_REQUIRED": 8737,
+      "FIGHTER_IDS_DISTINCT": 8737,
+      "FIGHT_ID_CONFLICT": 8737,
+      "FIGHT_ID_REQUIRED": 8737,
+      "RED_FIGHTER_ID_REQUIRED": 8737,
+      "ROUND_CONTROL_TIME_VALID": 8737,
+      "ROUND_COUNT_VALID": 8737,
+      "ROUND_DECISION_FINISH_ROUND": 8737,
+      "ROUND_FIGHT_ID_REQUIRED": 8737,
+      "ROUND_FINISH_WITHIN_SCHEDULE": 8737,
+      "ROUND_KEY_UNIQUE": 8737,
+      "ROUND_NUMBER_VALID": 8737,
+      "ROUND_PAIR_PARSE": 8737,
+      "ROUND_PAIR_RANGE": 8737,
+      "ROUND_PERCENTAGE_VALID": 8737,
+      "ROUND_REQUIRED_FIELDS": 8737,
+      "ROUND_ROW_FIGHT_ID_MATCH": 8737,
+      "ROUND_ROW_MALFORMED": 8737,
+      "ROUND_SEQUENCE_COMPLETE": 8737,
+      "ROUND_SIG_STR_DECOMPOSITION": 8737,
+      "ROUND_TOTAL_RECONCILIATION": 8737,
+      "ROUND_WITHIN_SCHEDULE": 29,
+      "SCHEDULED_ROUNDS_AVAILABLE": 29,
+      "VALUE_NON_NEGATIVE": 181,
+      "ZERO_DENOMINATOR_PERCENTAGE": 3708
+    }
+  },
+  "fight_totals": {
+    "annotated_records": 8737,
+    "coalesced_identical_duplicates": 0,
+    "conflicting_fight_id_groups": 0,
+    "duplicate_fight_id_groups": 0,
+    "duplicate_fight_id_observations": 0,
+    "identity_status_counts": {
+      "invalid": 0,
+      "legacy_fallback": 8737,
+      "stable": 0
+    },
+    "missing_source_id_observations": {
+      "blue_fighter_id": 8737,
+      "event_id": 8737,
+      "fight_id": 8737,
+      "red_fighter_id": 8737
+    },
+    "outcome_counts": {
+      "blue_win": 3083,
+      "draw": 65,
+      "no_contest": 91,
+      "red_win": 5496
+    },
+    "output_all_bouts_rows": 8735,
+    "output_decisive_rows": 8579,
+    "output_merged_rows": 8735,
+    "quarantined_records": 2,
+    "raw_observations": 8737,
+    "trusted_records": 8735,
+    "valid_records": 0,
+    "warning_records": 8735
+  },
+  "ocr_benchmark": {
+    "adjudication": {
+      "confidence_blinding": "OCR confidence bounds are synthetic fixture metadata only, are not present in SCORECARDS.csv, and never override adjudicated labels.",
+      "inputs": [
+        "observed row values in observations.csv copied verbatim from data/scorecards/OCR_parsed_scorecards/SCORECARDS.csv",
+        "source scorecard image referenced by image_filename",
+        "source scorecard layout and image naming version"
+      ],
+      "label_source": "adjudications.csv adjudicated field values recorded during manual visual review of the named source image.",
+      "method": "Manual transcription check of each sampled tracked SCORECARDS.csv row against the source scorecard image named in observations.csv."
+    },
+    "benchmark_id": "ufc-scorecard-ocr-benchmark",
+    "benchmark_version": "1.0.0",
+    "confidence_interval": {
+      "confidence_level": 0.95,
+      "method": "wilson_score",
+      "scope": "Empirical 95% interval for agreement in the sampled benchmark records only; it is not a universal error bound for future images or parser releases.",
+      "z": 1.959963984540054
+    },
+    "field_count_per_record": 5,
+    "field_observation_count": 80,
+    "fixture_version": "v1",
+    "limitations": [
+      "The adjudicated sample is small (16 records), so intervals are wide and describe only the sampled benchmark records.",
+      "Sampling is stratified by quota rather than probability-weighted, so aggregate rates are not corpus-wide error guarantees.",
+      "Declared stratum frame_count values are quota denominators summing to the tracked layout directory totals (2147 images), not a complete per-year and per-pattern census of every tracked image.",
+      "The fixtures freeze one parser version and one image corpus snapshot; future images, layouts, or parser changes may behave differently.",
+      "Several strata have a single record, so per-stratum intervals are unstable and exploratory.",
+      "OCR confidence bounds in observations.csv are synthetic fixture metadata supplied to exercise confidence-blind evaluation; they are neither measured accuracy evidence nor used for auto-correct transcriptions.",
+      "Agreement measures tracked OCR transcription against manually adjudicated labels, not factual correctness of the source scorecard."
+    ],
+    "ocr_confidence_policy": {
+      "note": "OCR confidence is provenance metadata only. It is never proof of correctness, is excluded from agreement rates, and never triggers auto-correction.",
+      "used_as_accuracy_evidence": false,
+      "used_for_auto_correction": false
+    },
+    "overall_field_agreement": {
+      "ci_95": {
+        "lower": 0.878377,
+        "upper": 0.980386
+      },
+      "correct": 76,
+      "rate": 0.95,
+      "total": 80
+    },
+    "parser_description": "Frozen OCR transcription snapshot of fighter names, event date, and judge total vectors from tracked legacy PaddleOCR rows in data/scorecards/OCR_parsed_scorecards/SCORECARDS.csv.",
+    "parser_version": "scorecard-ocr-legacy-v1",
+    "per_field_agreement": {
+      "blue_fighter_name": {
+        "ci_95": {
+          "lower": 0.806392,
+          "upper": 1.0
+        },
+        "correct": 16,
+        "rate": 1.0,
+        "total": 16
+      },
+      "blue_fighter_total_pts": {
+        "ci_95": {
+          "lower": 0.806392,
+          "upper": 1.0
+        },
+        "correct": 16,
+        "rate": 1.0,
+        "total": 16
+      },
+      "event_date": {
+        "ci_95": {
+          "lower": 0.569911,
+          "upper": 0.934084
+        },
+        "correct": 13,
+        "rate": 0.8125,
+        "total": 16
+      },
+      "red_fighter_name": {
+        "ci_95": {
+          "lower": 0.716713,
+          "upper": 0.988881
+        },
+        "correct": 15,
+        "rate": 0.9375,
+        "total": 16
+      },
+      "red_fighter_total_pts": {
+        "ci_95": {
+          "lower": 0.806392,
+          "upper": 1.0
+        },
+        "correct": 16,
+        "rate": 1.0,
+        "total": 16
+      }
+    },
+    "report_path": "data/scorecards/benchmark/v1/report.json",
+    "sample_record_count": 16,
+    "sampling": {
+      "allocation": "At least one adjudicated record per declared layout/year/score_pattern stratum; 16 real tracked rows cover all three layout directories.",
+      "frame": "Image-backed UFC scorecard rows in data/scorecards/OCR_parsed_scorecards/SCORECARDS.csv whose cited image exists under data/scorecards/scraped_scorecard_images/ at the benchmark freeze.",
+      "frame_size": 2147,
+      "method": "stratified_quota_sample_with_manual_adjudication",
+      "representativeness": "Quota sample of 16 image-backed tracked OCR rows; not a probability sample. Every observation row equals its source SCORECARDS.csv row, and adjudications record manual source-image checks.",
+      "selection": "Real tracked SCORECARDS.csv rows paired with their existing source image files were chosen by quota across layout versions, release years, and score patterns (five-round score scales, three-round score scales, split decisions, and missing-total placeholders). Adjudicated fields were checked manually against each named source image. Declared stratum frame_count values are quota denominators that sum to the tracked layout directory totals: old_version_scorecards=11, new_version_scorecards_v1=34, new_version_scorecards_v2=2102; they are not a full per-pattern census of every tracked image.",
+      "stratification_keys": [
+        "layout_version",
+        "year",
+        "score_pattern"
+      ]
+    },
+    "sampling_method": "stratified_quota_sample_with_manual_adjudication",
+    "strata_count": 12,
+    "whole_record_agreement": {
+      "ci_95": {
+        "lower": 0.569911,
+        "upper": 0.934084
+      },
+      "correct": 13,
+      "rate": 0.8125,
+      "total": 16
+    }
+  },
+  "quarantine": {
+    "distinct_fight_total_keys": 2,
+    "distinct_round_set_keys": 0,
+    "distinct_scorecard_ids": 2251,
+    "entries_by_record_type": {
+      "fight_total": 2,
+      "round_set": 0,
+      "scorecard_attachment": 2784
+    },
+    "entries_by_severity": {
+      "hard": 2786,
+      "warning": 0
+    },
+    "entries_total": 2786
+  },
+  "release": {
+    "artifacts": {
+      "all_bouts_fight_totals": "data/stats/stats_processed_all_bouts.csv",
+      "certified_per_round": "data/stats/stats_per_round.csv",
+      "decisive_only": "data/stats/stats_processed.csv",
+      "merged_scorecards": "data/merged_stats_n_scorecards/merged_stats_n_scorecards.csv",
+      "ocr_benchmark_report": "data/scorecards/benchmark/v1/report.json",
+      "quality_summary": "data/quality/quality_summary.json",
+      "quarantine": "data/quality/quarantine.csv",
+      "raw_fight_totals": "data/quality/raw_fight_totals.csv",
+      "raw_rounds": "data/quality/raw_rounds.csv",
+      "raw_scorecards": "data/quality/raw_scorecards.csv"
+    }
+  },
+  "round_sets": {
+    "certified_output_rows": 0,
+    "certified_round_rows": 0,
+    "certified_round_sets": 0,
+    "coalesced_identical_round_duplicates": 0,
+    "fight_total_grains": 8737,
+    "fights_with_round_rows": 0,
+    "orphan_round_rows": 0,
+    "orphan_round_sets": 0,
+    "quarantined_round_sets": 0,
+    "raw_round_observations": 0,
+    "raw_round_set_groups": 0,
+    "round_reconciliation_status_counts": {
+      "incomplete": 0,
+      "invalid": 0,
+      "mismatch": 0,
+      "reconciled": 0,
+      "reconciled_with_not_checked": 0,
+      "unavailable": 8737
+    },
+    "round_table_missing_count": 8737,
+    "uncertified_round_rows": 0
+  },
+  "schema_version": "release-quality-v1",
+  "scorecards": {
+    "accepted_attached": 0,
+    "attachment_status_counts": {
+      "absent": 8735,
+      "attached": 0,
+      "quarantined": 0
+    },
+    "coalesced_identical_duplicates": 0,
+    "match_status_counts": {
+      "ambiguous": 0,
+      "unavailable": 0,
+      "unique": 0,
+      "unmatched": 2251
+    },
+    "merged_absent_fights": 8735,
+    "merged_attached_fights": 0,
+    "merged_quarantined_fights": 0,
+    "orientation_counts": {
+      "direct": 0,
+      "reversed": 0
+    },
+    "quarantine_entries": 2784,
+    "quarantined_observations": 2251,
+    "raw_observations": 2251
+  },
+  "source_coverage": {
+    "raw_event_count": 774,
+    "raw_event_date_max": "27/06/2026",
+    "raw_event_date_min": "11/03/1994",
+    "trusted_event_count": 774,
+    "trusted_event_date_max": "27/06/2026",
+    "trusted_event_date_min": "11/03/1994"
+  }
+}
