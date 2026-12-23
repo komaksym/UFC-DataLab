@@ -34,14 +34,20 @@ class TestStatsSpider:
 
         self.start_urls = self.mock_pages["events_page"]
 
-    def mock_response(self, path: Path, metadata: Optional[Dict[str, Any]] = None) -> HtmlResponse:
+    def mock_response(
+        self,
+        path: Path,
+        metadata: Optional[Dict[str, Any]] = None,
+        url: Optional[str] = None,
+    ) -> HtmlResponse:
         """Create a mock HtmlResponse object for testing."""
 
         with open(path, "r") as f:
             html_content: str = f.read()
 
-        # Mock url
-        url: str = f"file://{path}"
+        # Mock url (allow an explicit UFCStats URL to test ID extraction)
+        if url is None:
+            url = f"file://{path}"
 
         # Ensuring metadata is a dictionary
         if metadata is None:
@@ -73,6 +79,8 @@ class TestStatsSpider:
                 "name": "\n              UFC 309: Jones vs. Miocic\n            ",
                 "date": ["\n      ", "\n      November 16, 2024\n    "],
                 "location": ["\n      ", "\n\n      New York City, New York, USA\n    "],
+                "event_id": "daff32bc96d1eabf",
+                "event_url": "http://ufcstats.com/event-details/daff32bc96d1eabf",
             }
         }
 
@@ -86,7 +94,12 @@ class TestStatsSpider:
         """
 
         responses: List[Request] = list(
-            self.spider.parse_event(self.mock_response(self.mock_pages["single_event"]))
+            self.spider.parse_event(
+                self.mock_response(
+                    self.mock_pages["single_event"],
+                    url="http://ufcstats.com/event-details/daff32bc96d1eabf",
+                )
+            )
         )
 
         assert responses[0].meta == mock_metadata, (
@@ -249,6 +262,17 @@ class TestStatsSpider:
                 "event_date": ["\n      ", "\n      November 16, 2024\n    "],
                 "event_location": ["\n      ", "\n\n      New York City, New York, USA\n    "],
                 "event_name": "\n              UFC 309: Jones vs. Miocic\n            ",
+                "fight_id": "f1e2d3c4b5a69788",
+                "fight_url": "http://ufcstats.com/fight-details/f1e2d3c4b5a69788",
+                "event_id": "daff32bc96d1eabf",
+                "event_url": "http://ufcstats.com/event-details/daff32bc96d1eabf",
+                "red_fighter_id": "07f72a2a7591b409",
+                "blue_fighter_id": "d28dee5c705991df",
+                "red_fighter_url": "http://ufcstats.com/fighter-details/07f72a2a7591b409",
+                "blue_fighter_url": "http://ufcstats.com/fighter-details/d28dee5c705991df",
+                "red_corner": "red",
+                "blue_corner": "blue",
+                "source_provider": "ufcstats",
                 "method": " KO/TKO ",
                 "red_fighter_KD": "\n      1\n    ",
                 "red_fighter_TD": "\n      1 of 1\n    ",
@@ -290,7 +314,13 @@ class TestStatsSpider:
         """
 
         response: List[FightData] = list(
-            self.spider.parse_fight(self.mock_response(self.mock_pages["single_fight"], mock_metadata))
+            self.spider.parse_fight(
+                self.mock_response(
+                    self.mock_pages["single_fight"],
+                    mock_metadata,
+                    url="http://ufcstats.com/fight-details/f1e2d3c4b5a69788",
+                )
+            )
         )
 
         assert response == expected_parsed_fight_data, (
@@ -300,3 +330,52 @@ class TestStatsSpider:
         assert isinstance(response[0], FightData), (
             f"Invalid response type.\nExpected: FightData\nGot: {type(response[0])}"
         )
+
+    def test_parse_fight_identity_extraction_uses_source_urls_and_corner_order(
+        self, mock_metadata: Dict[str, Dict[str, Any]]
+    ) -> None:
+        """IDs come from the fight URL, event link, and red/blue person anchors."""
+
+        response: List[FightData] = list(
+            self.spider.parse_fight(
+                self.mock_response(
+                    self.mock_pages["single_fight"],
+                    mock_metadata,
+                    url="http://ufcstats.com/fight-details/abc123def4567890",
+                )
+            )
+        )
+
+        item = response[0]
+        assert item["fight_id"] == "abc123def4567890"
+        assert item["event_id"] == "daff32bc96d1eabf"
+        assert item["red_fighter_id"] == "07f72a2a7591b409"
+        assert item["blue_fighter_id"] == "d28dee5c705991df"
+        assert item["red_fighter_name"].strip() == "Jon Jones"
+        assert item["blue_fighter_name"].strip() == "Stipe Miocic"
+        assert item["red_fighter_result"].strip() == "W"
+        assert item["blue_fighter_result"].strip() == "L"
+        assert item["red_corner"] == "red"
+        assert item["blue_corner"] == "blue"
+        assert item["source_provider"] == "ufcstats"
+
+    def test_parse_fight_missing_fight_id_is_represented_as_placeholder(
+        self, mock_metadata: Dict[str, Dict[str, Any]]
+    ) -> None:
+        """A non-UFCStats response URL cannot invent a fight ID."""
+
+        response: List[FightData] = list(
+            self.spider.parse_fight(
+                self.mock_response(self.mock_pages["single_fight"], mock_metadata)
+            )
+        )
+
+        assert response[0]["fight_id"] == "-"
+        assert response[0]["fight_url"] == "-"
+
+    def test_fight_item_declares_contract_identity_and_provenance_fields(self) -> None:
+        """The Scrapy item schema stays aligned with the shared contract columns."""
+
+        from src.data_processing.fidelity_contract import IDENTITY_PROVENANCE_COLUMNS
+
+        assert set(IDENTITY_PROVENANCE_COLUMNS).issubset(set(FightData.fields.keys()))

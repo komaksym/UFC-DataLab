@@ -32,6 +32,24 @@ class FightData(scrapy.Item):
     event_date = scrapy.Field()
     event_location = scrapy.Field()
 
+    # Stable source identity and provenance (UFCStats URLs)
+    fight_id = scrapy.Field()
+    event_id = scrapy.Field()
+    red_fighter_id = scrapy.Field()
+    blue_fighter_id = scrapy.Field()
+    fight_url = scrapy.Field()
+    event_url = scrapy.Field()
+    red_fighter_url = scrapy.Field()
+    blue_fighter_url = scrapy.Field()
+    red_corner = scrapy.Field()
+    blue_corner = scrapy.Field()
+    source_provider = scrapy.Field()
+
+    # Identity/quality audit state
+    identity_status = scrapy.Field()
+    record_state = scrapy.Field()
+    check_results = scrapy.Field()
+
     # Detailed Fight data totals
     red_fighter_KD = scrapy.Field()
     blue_fighter_KD = scrapy.Field()

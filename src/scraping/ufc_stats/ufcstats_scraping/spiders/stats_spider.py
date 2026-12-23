@@ -1,5 +1,6 @@
 from datetime import datetime
 from functools import reduce
+import re
 from typing import Any, Dict, Iterator, List, Optional
 
 import scrapy
@@ -7,6 +8,12 @@ from scrapy.http.request import Request
 from scrapy.http.response import Response
 
 from ..items import FightData
+
+
+FIGHT_ID_PATTERN = re.compile(r"/fight-details/([0-9A-Za-z]+)")
+EVENT_ID_PATTERN = re.compile(r"/event-details/([0-9A-Za-z]+)")
+FIGHTER_ID_PATTERN = re.compile(r"/fighter-details/([0-9A-Za-z]+)")
+SOURCE_PROVIDER = "ufcstats"
 
 
 class StatsSpider(scrapy.Spider):
@@ -33,12 +40,29 @@ class StatsSpider(scrapy.Spider):
             self.since = None
 
     @staticmethod
-    def _parse_listing_date(text: str) -> Optional[datetime]:
+    def _parse_listing_date(text: Optional[str]) -> Optional[datetime]:
         """Parse a date string like 'March 28, 2026' from the events listing."""
+        if not text:
+            return None
         try:
             return datetime.strptime(text.strip(), "%B %d, %Y")
         except (ValueError, AttributeError):
             return None
+
+    @staticmethod
+    def _extract_id(url: Optional[str], pattern: "re.Pattern[str]") -> str:
+        """Extract a UFCStats identifier from a source URL, or '-' when absent."""
+        if not url:
+            return "-"
+        match = pattern.search(url)
+        return match.group(1) if match else "-"
+
+    @staticmethod
+    def _source_url(url: Optional[str], pattern: "re.Pattern[str]") -> str:
+        """Return the source URL only when it is a matching UFCStats detail URL."""
+        if url and pattern.search(url):
+            return url
+        return "-"
 
     def parse(self, response: Response, **kwargs) -> Iterator[Request]:
         """Extract and follow links to all UFC events.
@@ -74,6 +98,8 @@ class StatsSpider(scrapy.Spider):
             "name": response.css("h2.b-content__title span::text").get(),
             "date": response.xpath("/html/body/section/div/div/div[1]/ul/li[1]/text()").getall(),
             "location": response.css("li.b-list__box-list-item:nth-child(2)::text").getall(),
+            "event_id": self._extract_id(response.url, EVENT_ID_PATTERN),
+            "event_url": self._source_url(response.url, EVENT_ID_PATTERN),
         }
 
         fights_links: List[str] = response.css("tr.js-fight-details-click::attr(data-link)").getall()
@@ -96,6 +122,7 @@ class StatsSpider(scrapy.Spider):
         fight_data_item["event_date"] = event_data["date"]
         fight_data_item["event_location"] = event_data["location"]
 
+        self.parse_fight_identity(response, fight_data_item, event_data)
         # Parse general fight data
         fight_data_item = self.parse_fight_general_data(response, fight_data_item)
         # Parse detailed fight data
@@ -107,6 +134,48 @@ class StatsSpider(scrapy.Spider):
             return None
 
         yield fight_data_item
+
+    def parse_fight_identity(
+        self,
+        response: Response,
+        fight_data_item: FightData,
+        event_data: Dict[str, Any],
+    ) -> FightData:
+        """Extract stable UFCStats identifiers, source URLs, and corner orientation."""
+
+        general_fight_base_path = "/html/body/section/div/div/div"
+
+        fight_url = self._source_url(response.url, FIGHT_ID_PATTERN)
+        fight_data_item["fight_id"] = self._extract_id(response.url, FIGHT_ID_PATTERN)
+        fight_data_item["fight_url"] = fight_url
+
+        event_href = response.xpath(
+            "//h2[contains(@class, 'b-content__title')]/a/@href"
+        ).get()
+        event_id = event_data.get("event_id")
+        event_url = event_data.get("event_url")
+        if not event_id or event_id == "-":
+            event_id = self._extract_id(event_href, EVENT_ID_PATTERN)
+        if not event_url or event_url == "-":
+            event_url = self._source_url(event_href, EVENT_ID_PATTERN)
+        fight_data_item["event_id"] = event_id or "-"
+        fight_data_item["event_url"] = event_url or "-"
+
+        red_fighter_url = (
+            response.xpath(f"{general_fight_base_path}[1]/div[1]/div/h3/a/@href").get() or "-"
+        )
+        blue_fighter_url = (
+            response.xpath(f"{general_fight_base_path}[1]/div[2]/div/h3/a/@href").get() or "-"
+        )
+        fight_data_item["red_fighter_url"] = red_fighter_url
+        fight_data_item["blue_fighter_url"] = blue_fighter_url
+        fight_data_item["red_fighter_id"] = self._extract_id(red_fighter_url, FIGHTER_ID_PATTERN)
+        fight_data_item["blue_fighter_id"] = self._extract_id(blue_fighter_url, FIGHTER_ID_PATTERN)
+
+        fight_data_item["red_corner"] = "red"
+        fight_data_item["blue_corner"] = "blue"
+        fight_data_item["source_provider"] = SOURCE_PROVIDER
+        return fight_data_item
 
     def parse_fight_general_data(self, response: Response, fight_data_item):
         """Parses general fight data like names, bout type, time format, referee, etc."""

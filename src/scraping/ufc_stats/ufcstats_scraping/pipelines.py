@@ -5,14 +5,45 @@
 
 
 # useful for handling different item types with a single interface
+import json
 import logging
 import re
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from itemadapter import ItemAdapter
 
 
 logger = logging.getLogger(__name__)
+
+MISSING_IDENTIFIERS = {"", "-", "--", "---", "none", "nan", "null", "<na>"}
+
+
+def _is_valid_identifier(value: object) -> bool:
+    if value is None:
+        return False
+    text = str(value).strip()
+    if not text:
+        return False
+    return text.lower() not in MISSING_IDENTIFIERS
+
+
+def _check_record(code: str, result: str, severity: str, detail: str = "") -> Dict[str, str]:
+    return {"code": code, "result": result, "severity": severity, "detail": detail}
+
+
+def _merge_check_payload(existing_payload: object, new_checks: List[Dict[str, str]]) -> str:
+    existing: List[Dict[str, str]] = []
+    if isinstance(existing_payload, str) and existing_payload.strip() not in {"", "-", "--", "---"}:
+        try:
+            parsed = json.loads(existing_payload)
+            if isinstance(parsed, list):
+                existing = [item for item in parsed if isinstance(item, dict) and "code" in item]
+        except json.JSONDecodeError:
+            existing = []
+    replaced_codes = {item["code"] for item in new_checks}
+    merged = [item for item in existing if item.get("code") not in replaced_codes]
+    merged.extend(new_checks)
+    return json.dumps(merged, sort_keys=True, separators=(",", ":"))
 
 
 class StatsPipeline:
@@ -36,8 +67,7 @@ class StatsPipeline:
         self.errors = 0
 
     def process_item(self, item, spider: Any) -> Dict[str, Any]:
-        """
-        Process and clean scraped UFC fight data."""
+        """Process and clean scraped UFC fight data."""
 
         try:
             adapter = ItemAdapter(item)
@@ -52,6 +82,7 @@ class StatsPipeline:
             self.process_nicknames(adapter)
             self.process_bonus(adapter)
             self.convert_percentages(adapter)
+            self.apply_identity_contract(adapter)
 
             self.items_processed += 1
 
@@ -78,20 +109,77 @@ class StatsPipeline:
 
         return True
 
+    def apply_identity_contract(self, adapter: ItemAdapter) -> None:
+        """Attach stable source identity/quality state to a freshly scraped item.
+
+        Newly scraped rows without a valid ``fight_id`` are hard identity
+        failures: they stay in the raw/quarantine layer as ``quarantined`` and
+        never receive ``legacy_fallback`` (reserved for pre-ID historical rows).
+        """
+
+        if adapter.get("red_corner") in {None, "", "-"}:
+            adapter["red_corner"] = "red"
+        if adapter.get("blue_corner") in {None, "", "-"}:
+            adapter["blue_corner"] = "blue"
+        if adapter.get("source_provider") in {None, "", "-"}:
+            adapter["source_provider"] = "ufcstats"
+
+        fight_id = adapter.get("fight_id", "-")
+        checks: List[Dict[str, str]] = []
+        if _is_valid_identifier(fight_id):
+            identity_status = "stable"
+            record_state = "valid"
+            checks.append(_check_record("FIGHT_ID_REQUIRED", "pass", "hard"))
+        else:
+            identity_status = "invalid"
+            record_state = "quarantined"
+            checks.append(
+                _check_record(
+                    "FIGHT_ID_REQUIRED",
+                    "fail",
+                    "hard",
+                    "missing or invalid UFCStats fight_id",
+                )
+            )
+
+        red_id = adapter.get("red_fighter_id", "-")
+        blue_id = adapter.get("blue_fighter_id", "-")
+        if _is_valid_identifier(red_id) and _is_valid_identifier(blue_id):
+            if str(red_id).strip() == str(blue_id).strip():
+                identity_status = "invalid"
+                record_state = "quarantined"
+                checks.append(
+                    _check_record(
+                        "FIGHTER_IDS_DISTINCT",
+                        "fail",
+                        "hard",
+                        "red and blue fighter IDs are identical",
+                    )
+                )
+            else:
+                checks.append(_check_record("FIGHTER_IDS_DISTINCT", "pass", "hard"))
+
+        adapter["identity_status"] = identity_status
+        adapter["record_state"] = record_state
+        adapter["check_results"] = _merge_check_payload(adapter.get("check_results"), checks)
+
     def clean_text_fields(self, adapter: ItemAdapter) -> None:
         """Clean and normalize text fields."""
 
         for fieldname in adapter.field_names():
             value = adapter.get(fieldname, "-")
+            if value is None:
+                adapter[fieldname] = "-"
+                continue
             if isinstance(value, list):
                 # Join lists and clean whitespace
                 value = " ".join(value)
                 value = " ".join(value.replace("\n", "").split())
             else:
                 try:
-                    value = value.strip()
+                    value = str(value).strip()
                 except Exception as e:
-                    logger.error(f"Error stripping field: {fieldname}", {str(e)})
+                    logger.error("Error stripping field %s: %s", fieldname, str(e))
                     raise
             adapter[fieldname] = value
 

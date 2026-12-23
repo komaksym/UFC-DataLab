@@ -1,4 +1,10 @@
 import pytest
+from src.data_processing.fidelity_contract import (
+    CheckCode,
+    check_pass,
+    deserialize_checks,
+    serialize_checks,
+)
 from src.scraping.ufc_stats.ufcstats_scraping.pipelines import StatsPipeline
 from src.scraping.ufc_stats.ufcstats_scraping.items import FightData
 from src.scraping.ufc_stats.ufcstats_scraping.spiders.stats_spider import StatsSpider
@@ -42,6 +48,17 @@ class TestStatsPipeline:
         )
         self.fight_data_raw["event_date"] = ["\n      ", "\n      December 14, 2024\n    "]
         self.fight_data_raw["event_location"] = ["\n      ", "\n\n      Tampa, Florida, USA\n    "]
+        self.fight_data_raw["fight_id"] = " f1e2d3c4b5a69788 "
+        self.fight_data_raw["event_id"] = " daff32bc96d1eabf "
+        self.fight_data_raw["red_fighter_id"] = " 07f72a2a7591b409 "
+        self.fight_data_raw["blue_fighter_id"] = " d28dee5c705991df "
+        self.fight_data_raw["fight_url"] = " http://ufcstats.com/fight-details/f1e2d3c4b5a69788 "
+        self.fight_data_raw["event_url"] = " http://ufcstats.com/event-details/daff32bc96d1eabf "
+        self.fight_data_raw["red_fighter_url"] = " http://ufcstats.com/fighter-details/07f72a2a7591b409 "
+        self.fight_data_raw["blue_fighter_url"] = " http://ufcstats.com/fighter-details/d28dee5c705991df "
+        self.fight_data_raw["red_corner"] = " red "
+        self.fight_data_raw["blue_corner"] = " blue "
+        self.fight_data_raw["source_provider"] = " ufcstats "
         self.fight_data_raw["red_fighter_KD"] = "\n      0\n    "
         self.fight_data_raw["blue_fighter_KD"] = "\n      0\n    "
         self.fight_data_raw["red_fighter_sig_str"] = "\n      37 of 124\n    "
@@ -119,6 +136,20 @@ class TestStatsPipeline:
         self.fight_data_processed["event_date"] = "December 14, 2024"
         self.fight_data_processed["event_location"] = "Tampa, Florida, USA"
         self.fight_data_processed["event_name"] = "UFC Fight Night: Covington vs. Buckley"
+        self.fight_data_processed["fight_id"] = "f1e2d3c4b5a69788"
+        self.fight_data_processed["event_id"] = "daff32bc96d1eabf"
+        self.fight_data_processed["red_fighter_id"] = "07f72a2a7591b409"
+        self.fight_data_processed["blue_fighter_id"] = "d28dee5c705991df"
+        self.fight_data_processed["fight_url"] = "http://ufcstats.com/fight-details/f1e2d3c4b5a69788"
+        self.fight_data_processed["event_url"] = "http://ufcstats.com/event-details/daff32bc96d1eabf"
+        self.fight_data_processed["red_fighter_url"] = "http://ufcstats.com/fighter-details/07f72a2a7591b409"
+        self.fight_data_processed["blue_fighter_url"] = "http://ufcstats.com/fighter-details/d28dee5c705991df"
+        self.fight_data_processed["red_corner"] = "red"
+        self.fight_data_processed["blue_corner"] = "blue"
+        self.fight_data_processed["source_provider"] = "ufcstats"
+        self.fight_data_processed["identity_status"] = "-"
+        self.fight_data_processed["record_state"] = "-"
+        self.fight_data_processed["check_results"] = "-"
         self.fight_data_processed["fight_outcome"] = "-"
         self.fight_data_processed["method"] = "TKO - Doctor's Stoppage"
         self.fight_data_processed["red_fighter_KD"] = "0"
@@ -310,6 +341,25 @@ class TestStatsPipeline:
         self.fight_data_processed["event_date"] = "December 14, 2024"
         self.fight_data_processed["event_location"] = "Tampa, Florida, USA"
         self.fight_data_processed["event_name"] = "UFC Fight Night: Covington vs. Buckley"
+        self.fight_data_processed["fight_id"] = "f1e2d3c4b5a69788"
+        self.fight_data_processed["event_id"] = "daff32bc96d1eabf"
+        self.fight_data_processed["red_fighter_id"] = "07f72a2a7591b409"
+        self.fight_data_processed["blue_fighter_id"] = "d28dee5c705991df"
+        self.fight_data_processed["fight_url"] = "http://ufcstats.com/fight-details/f1e2d3c4b5a69788"
+        self.fight_data_processed["event_url"] = "http://ufcstats.com/event-details/daff32bc96d1eabf"
+        self.fight_data_processed["red_fighter_url"] = "http://ufcstats.com/fighter-details/07f72a2a7591b409"
+        self.fight_data_processed["blue_fighter_url"] = "http://ufcstats.com/fighter-details/d28dee5c705991df"
+        self.fight_data_processed["red_corner"] = "red"
+        self.fight_data_processed["blue_corner"] = "blue"
+        self.fight_data_processed["source_provider"] = "ufcstats"
+        self.fight_data_processed["identity_status"] = "stable"
+        self.fight_data_processed["record_state"] = "valid"
+        self.fight_data_processed["check_results"] = serialize_checks(
+            [
+                check_pass(CheckCode.FIGHT_ID_REQUIRED),
+                check_pass(CheckCode.FIGHTER_IDS_DISTINCT),
+            ]
+        )
         self.fight_data_processed["fight_outcome"] = "blue_win"
         self.fight_data_processed["method"] = "TKO - Doctor's Stoppage"
         self.fight_data_processed["red_fighter_KD"] = "0"
@@ -392,3 +442,52 @@ class TestStatsPipeline:
 
         with pytest.raises(ValueError, match="Unsupported fight outcome combination"):
             self.pipeline.process_fight_outcome(adapter)
+
+    def test_process_item_quarantines_new_record_without_fight_id(
+        self, mock_item_raw: None
+    ) -> None:
+        """A newly scraped row missing fight_id is a hard identity failure."""
+
+        self.fight_data_raw["fight_id"] = "-"
+
+        processed = self.pipeline.process_item(self.fight_data_raw, StatsSpider)
+
+        assert processed["identity_status"] == "invalid"
+        assert processed["record_state"] == "quarantined"
+        checks = deserialize_checks(processed["check_results"])
+        failed_codes = {
+            check.code
+            for check in checks
+            if check.result == "fail" and check.severity == "hard"
+        }
+        assert "FIGHT_ID_REQUIRED" in failed_codes
+        assert processed["identity_status"] != "legacy_fallback"
+
+    def test_process_item_never_marks_new_scraped_row_legacy_fallback(
+        self, mock_item_raw: None
+    ) -> None:
+        """legacy_fallback is reserved for historical pre-ID rows, not scrape output."""
+
+        self.fight_data_raw["fight_id"] = "---"
+        processed = self.pipeline.process_item(self.fight_data_raw, StatsSpider)
+        assert processed["identity_status"] == "invalid"
+        assert processed["record_state"] == "quarantined"
+
+    def test_process_item_quarantines_identical_corner_ids(self, mock_item_raw: None) -> None:
+        """IDs, names, and results stay aligned with distinct red/blue corners."""
+
+        self.fight_data_raw["blue_fighter_id"] = self.fight_data_raw["red_fighter_id"]
+        processed = self.pipeline.process_item(self.fight_data_raw, StatsSpider)
+
+        assert processed["identity_status"] == "invalid"
+        assert processed["record_state"] == "quarantined"
+        checks = deserialize_checks(processed["check_results"])
+        assert any(check.code == "FIGHTER_IDS_DISTINCT" and check.result == "fail" for check in checks)
+
+    def test_clean_text_fields_turns_none_into_placeholder(self) -> None:
+        """Missing optional source values normalize to the repository placeholder."""
+
+        item = FightData()
+        item["fight_id"] = None
+        self.pipeline.clean_text_fields(ItemAdapter(item))
+        assert item["fight_id"] == "-"
