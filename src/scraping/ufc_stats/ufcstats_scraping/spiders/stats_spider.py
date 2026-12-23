@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from datetime import datetime
 from functools import reduce
 import re
@@ -571,9 +573,21 @@ class StatsSpider(scrapy.Spider):
         fight_data_item["bout_type"] = response.xpath(
             f"{general_fight_base_path}[2]/div[1]/i/text()"
         ).getall()[-1]
-        fight_data_item["bonus"] = response.xpath(f"{general_fight_base_path}[2]/div[1]/i/img/@src").get("-")
+        bonus_src = response.xpath(
+            f"{general_fight_base_path}[2]/div[1]/i/img/@src"
+        ).get("-")
+        fight_data_item["bonus"] = self._extract_bonus_type(bonus_src)
 
         return fight_data_item
+
+    @staticmethod
+    def _extract_bonus_type(src: Optional[str]) -> str:
+        """Extract the bonus token from a bonus icon URL or filename."""
+        if not src or src == "-":
+            return "-"
+        filename = src.replace("\\", "/").rsplit("/", 1)[-1]
+        bonus_type = filename.split(".", 1)[0].strip()
+        return bonus_type or "-"
 
     def parse_fight_detailed_data(self, response: Response, fight_data_item):
         """Parses detailed fight data total strikes, significant strikes, takedowns, submissions, etc."""

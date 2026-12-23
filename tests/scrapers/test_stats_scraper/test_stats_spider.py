@@ -180,7 +180,7 @@ class TestStatsSpider:
                 "blue_fighter_sig_str_pct": "\n      41%\n    ",
                 "blue_fighter_sub_att": "\n      0\n    ",
                 "blue_fighter_total_str": "\n      42 of 94\n    ",
-                "bonus": "fight_page_files/belt.png",
+                "bonus": "belt",
                 "bout_type": "\n      UFC Heavyweight Title Bout\n    ",
                 "details": [
                     "\n"
