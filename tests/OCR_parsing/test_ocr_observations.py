@@ -31,7 +31,10 @@ from src.scorecard_OCR.observations import (
     CHECK_RED_JUDGE_TOTALS_REQUIRED,
     CHECK_RED_NAME_REQUIRED,
     CHECK_TOKEN_CONFIDENCE,
+    OCR_CHECK_CODES,
+    OCR_CHECK_SEVERITIES,
     REASON_EVIDENCE_UNAVAILABLE,
+    SEVERITY_HARD,
     STATE_QUARANTINED,
     STATE_VALID,
     STATE_WARNING,
@@ -578,6 +581,85 @@ def test_check_outcome_requires_reason_for_not_checked_and_derives_states() -> N
     assert derive_record_state([passed, not_checked]) == "warning"
     assert derive_record_state([passed, hard_fail]) == "quarantined"
     assert derive_record_state([not_checked, hard_fail]) == "quarantined"
+
+
+def test_check_outcome_to_dict_omits_reason_unless_not_checked() -> None:
+    passed = CheckOutcome(
+        code="OCR_TEST",
+        severity="hard",
+        result="pass",
+        detail="ok",
+    )
+    failed = CheckOutcome(
+        code="OCR_TEST",
+        severity="hard",
+        result="fail",
+        detail="bad",
+    )
+    not_checked = CheckOutcome(
+        code="OCR_TEST",
+        severity="hard",
+        result="not_checked",
+        reason=REASON_EVIDENCE_UNAVAILABLE,
+        detail="missing",
+    )
+
+    assert passed.to_dict() == {
+        "code": "OCR_TEST",
+        "severity": "hard",
+        "result": "pass",
+        "detail": "ok",
+    }
+    assert "reason" not in passed.to_dict()
+    assert failed.to_dict() == {
+        "code": "OCR_TEST",
+        "severity": "hard",
+        "result": "fail",
+        "detail": "bad",
+    }
+    assert "reason" not in failed.to_dict()
+    assert not_checked.to_dict() == {
+        "code": "OCR_TEST",
+        "severity": "hard",
+        "result": "not_checked",
+        "reason": REASON_EVIDENCE_UNAVAILABLE,
+        "detail": "missing",
+    }
+
+    observation = _obs(_scorecard_tokens(GOOD_RED, GOOD_BLUE))
+    assert all("reason" not in check for check in observation.to_dict()["checks"])
+    warning_observation = _obs(
+        _scorecard_tokens(GOOD_RED, GOOD_BLUE, default_confidence=None)
+    )
+    serialized_checks = warning_observation.to_dict()["checks"]
+    not_checked_payloads = [
+        check for check in serialized_checks if check["result"] == "not_checked"
+    ]
+    assert not_checked_payloads
+    assert all(
+        check["reason"] == REASON_EVIDENCE_UNAVAILABLE
+        for check in not_checked_payloads
+    )
+
+
+def test_observations_export_check_code_registry() -> None:
+    expected_codes = (
+        CHECK_PARSE_COMPLETED,
+        CHECK_RED_NAME_REQUIRED,
+        CHECK_BLUE_NAME_REQUIRED,
+        CHECK_DATE_REQUIRED,
+        CHECK_DATE_VALID,
+        CHECK_RED_JUDGE_TOTALS_REQUIRED,
+        CHECK_BLUE_JUDGE_TOTALS_REQUIRED,
+        CHECK_JUDGE_COUNT_EQUAL,
+        CHECK_JUDGE_SCORES_PARSEABLE,
+        CHECK_JUDGE_SCORES_IN_RANGE,
+        CHECK_TOKEN_CONFIDENCE,
+    )
+    assert OCR_CHECK_CODES == expected_codes
+    assert OCR_CHECK_SEVERITIES == {
+        code: SEVERITY_HARD for code in expected_codes
+    }
 
 
 def test_normalization_and_parsing_helpers() -> None:

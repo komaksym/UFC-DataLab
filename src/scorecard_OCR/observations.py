@@ -45,6 +45,23 @@ CHECK_JUDGE_SCORES_PARSEABLE = "OCR_JUDGE_SCORES_PARSEABLE"
 CHECK_JUDGE_SCORES_IN_RANGE = "OCR_JUDGE_SCORES_IN_RANGE"
 CHECK_TOKEN_CONFIDENCE = "OCR_TOKEN_CONFIDENCE"
 
+OCR_CHECK_CODES: tuple[str, ...] = (
+    CHECK_PARSE_COMPLETED,
+    CHECK_RED_NAME_REQUIRED,
+    CHECK_BLUE_NAME_REQUIRED,
+    CHECK_DATE_REQUIRED,
+    CHECK_DATE_VALID,
+    CHECK_RED_JUDGE_TOTALS_REQUIRED,
+    CHECK_BLUE_JUDGE_TOTALS_REQUIRED,
+    CHECK_JUDGE_COUNT_EQUAL,
+    CHECK_JUDGE_SCORES_PARSEABLE,
+    CHECK_JUDGE_SCORES_IN_RANGE,
+    CHECK_TOKEN_CONFIDENCE,
+)
+OCR_CHECK_SEVERITIES: dict[str, CheckSeverity] = {
+    code: SEVERITY_HARD for code in OCR_CHECK_CODES
+}
+
 _DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 _SCORE_RE = re.compile(r"^(0|[1-9][0-9]*)$")
 _LEGACY_DATE_RE = re.compile(r"(\d+\/\d+\/\d+)")
@@ -80,13 +97,15 @@ class CheckOutcome:
             raise ValueError(f"Check {self.code!r} with result=not_checked requires a reason")
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "code": self.code,
             "severity": self.severity,
             "result": self.result,
-            "reason": self.reason,
             "detail": self.detail,
         }
+        if self.result == RESULT_NOT_CHECKED:
+            payload["reason"] = self.reason
+        return payload
 
 
 @dataclass(frozen=True)
@@ -658,6 +677,8 @@ __all__ = [
     "CHECK_TOKEN_CONFIDENCE",
     "MAX_JUDGE_SCORE",
     "MIN_JUDGE_SCORE",
+    "OCR_CHECK_CODES",
+    "OCR_CHECK_SEVERITIES",
     "OcrToken",
     "PARSER_VERSION",
     "REASON_EVIDENCE_UNAVAILABLE",

@@ -15,7 +15,7 @@ per-round data are never modified or removed by a scorecard failure.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 import json
 import math
@@ -25,6 +25,11 @@ from typing import Any, Mapping, Sequence
 import unicodedata
 
 import pandas as pd  # type: ignore[import-untyped]
+
+try:  # pragma: no cover - import style depends on execution mode
+    from .fidelity_contract import legacy_identity_key_string
+except ImportError:  # pragma: no cover - direct script execution
+    from fidelity_contract import legacy_identity_key_string  # type: ignore[import-not-found,no-redef]
 
 
 # ---------------------------------------------------------------------------
@@ -88,11 +93,13 @@ _RED_SCORE_COLUMNS: tuple[str, ...] = (
     "red_fighter_total_pts",
     "red_total_pts",
     "red_scores",
+    "red_judge_totals",
 )
 _BLUE_SCORE_COLUMNS: tuple[str, ...] = (
     "blue_fighter_total_pts",
     "blue_total_pts",
     "blue_scores",
+    "blue_judge_totals",
 )
 _DATE_COLUMNS: tuple[str, ...] = ("event_date", "date")
 _PROVENANCE_COLUMNS: tuple[str, ...] = (
@@ -118,6 +125,8 @@ _CONFIDENCE_COLUMNS: tuple[str, ...] = (
     "ocr_confidence_min",
     "min_ocr_confidence",
     "ocr_confidence",
+    "evidence.min_confidence",
+    "evidence_min_confidence",
 )
 _SOURCE_STATE_COLUMNS: tuple[str, ...] = (
     "scorecard_record_state",
@@ -319,6 +328,12 @@ class _FightRef:
     blue_name_norm: str | None
     event_date_norm: str | None
     row: dict[str, Any]
+    identity_status: str = ""
+    legacy_key: str = ""
+
+    @property
+    def is_legacy_fallback(self) -> bool:
+        return self.identity_status == "legacy_fallback" and not self.fight_id
 
 
 @dataclass
@@ -458,6 +473,47 @@ def _check(
     )
 
 
+_CHECK_RESULT_PRIORITY: dict[str, int] = {
+    CHECK_RESULT_PASS: 0,
+    CHECK_RESULT_NOT_CHECKED: 1,
+    CHECK_RESULT_FAIL: 2,
+}
+
+
+def _merge_checks(first: ScorecardCheck, second: ScorecardCheck) -> ScorecardCheck:
+    if _CHECK_RESULT_PRIORITY[second.result] > _CHECK_RESULT_PRIORITY[first.result]:
+        winner, other = second, first
+    else:
+        winner, other = first, second
+    details: list[str] = []
+    for detail in (first.detail, second.detail):
+        text = detail.strip()
+        if text and text not in details:
+            details.append(text)
+    reason = winner.reason if winner.result == CHECK_RESULT_NOT_CHECKED else ""
+    if winner.result == CHECK_RESULT_NOT_CHECKED and not reason:
+        reason = other.reason
+    return ScorecardCheck(
+        code=winner.code,
+        result=winner.result,
+        severity=SCORECARD_CHECK_SEVERITY[winner.code],
+        detail="; ".join(details),
+        reason=reason,
+    )
+
+
+def _dedupe_checks(checks: Sequence[ScorecardCheck]) -> list[ScorecardCheck]:
+    merged: dict[str, ScorecardCheck] = {}
+    order: list[str] = []
+    for check in checks:
+        if check.code not in merged:
+            merged[check.code] = check
+            order.append(check.code)
+        else:
+            merged[check.code] = _merge_checks(merged[check.code], check)
+    return [merged[code] for code in order]
+
+
 # ---------------------------------------------------------------------------
 # Public deterministic normalization helpers
 # ---------------------------------------------------------------------------
@@ -571,7 +627,7 @@ def _parse_judge_totals(value: object) -> tuple[tuple[int, ...] | None, str | No
             number = int(token)
         elif isinstance(token, str):
             token_text = token.strip()
-            if not re.fullmatch(r"\d+", token_text):
+            if not re.fullmatch(r"0|[1-9][0-9]*", token_text):
                 return None, f"invalid judge total token {token!r}"
             number = int(token_text)
         else:
@@ -619,6 +675,198 @@ def derive_scorecard_outcome(
 # ---------------------------------------------------------------------------
 # Scorecard extraction helpers
 # ---------------------------------------------------------------------------
+
+
+def _is_scorecard_observation(value: Any) -> bool:
+    if isinstance(value, (Mapping, pd.DataFrame, pd.Series, str, bytes, bytearray)):
+        return False
+    if hasattr(value, "__dataclass_fields__"):
+        fields = set(getattr(value, "__dataclass_fields__"))
+        return {
+            "image_path",
+            "parser_version",
+            "red_judge_totals",
+            "blue_judge_totals",
+            "record_state",
+        }.issubset(fields)
+    return all(
+        hasattr(value, name)
+        for name in (
+            "image_path",
+            "parser_version",
+            "red_judge_totals",
+            "blue_judge_totals",
+            "record_state",
+        )
+    )
+
+
+def _is_observation_mapping(value: Any) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    if isinstance(value.get("raw"), Mapping) or isinstance(value.get("normalized"), Mapping):
+        return True
+    return (
+        "image_path" in value
+        and "record_state" in value
+        and any(
+            key in value
+            for key in ("red_judge_totals", "blue_judge_totals", "raw_red_fighter_name")
+        )
+    )
+
+
+def _coerce_scorecard_mapping(record: Any) -> dict[str, Any]:
+    if isinstance(record, Mapping):
+        return dict(record)
+    if isinstance(record, pd.Series):
+        return {str(key): value for key, value in record.to_dict().items()}
+    if hasattr(record, "__dataclass_fields__"):
+        try:
+            return dict(asdict(record))
+        except (TypeError, ValueError):
+            pass
+    data: dict[str, Any] = {}
+    for name in (
+        "scorecard_id",
+        "record_key",
+        "image_path",
+        "source_image",
+        "source_url",
+        "parser_version",
+        "benchmark_version",
+        "red_fighter_name",
+        "blue_fighter_name",
+        "date",
+        "event_date",
+        "raw_red_fighter_name",
+        "raw_blue_fighter_name",
+        "raw_date",
+        "red_judge_totals",
+        "blue_judge_totals",
+        "red_fighter_total_pts",
+        "blue_fighter_total_pts",
+        "evidence",
+        "checks",
+        "record_state",
+        "parse_error",
+        "ocr_engine",
+        "ocr_confidence",
+        "ocr_confidence_min",
+        "min_ocr_confidence",
+        "evidence.min_confidence",
+    ):
+        if hasattr(record, name):
+            data[name] = getattr(record, name)
+    return data
+
+
+def _flatten_scorecard_row(record: Any) -> dict[str, Any]:
+    data = _coerce_scorecard_mapping(record)
+    raw = data.get("raw")
+    normalized = data.get("normalized")
+    raw_mapping = raw if isinstance(raw, Mapping) else {}
+    normalized_mapping = normalized if isinstance(normalized, Mapping) else {}
+    nested_observation = isinstance(raw, Mapping) or isinstance(normalized, Mapping)
+    flat_observation = any(
+        key in data
+        for key in (
+            "raw_red_fighter_name",
+            "raw_blue_fighter_name",
+            "raw_date",
+            "red_judge_totals",
+            "blue_judge_totals",
+        )
+    )
+    if not nested_observation and not flat_observation:
+        return dict(data)
+
+    flat = dict(data)
+    raw_red = data.get("raw_red_fighter_name", raw_mapping.get("red_fighter_name"))
+    raw_blue = data.get("raw_blue_fighter_name", raw_mapping.get("blue_fighter_name"))
+    norm_red = data.get("red_fighter_name", normalized_mapping.get("red_fighter_name"))
+    norm_blue = data.get("blue_fighter_name", normalized_mapping.get("blue_fighter_name"))
+    flat["red_fighter_name"] = raw_red if raw_red is not None else norm_red
+    flat["blue_fighter_name"] = raw_blue if raw_blue is not None else norm_blue
+
+    normalized_date = normalized_mapping.get("date", data.get("date"))
+    raw_date = data.get("raw_date", raw_mapping.get("date"))
+    if normalized_date is not None:
+        event_date = normalized_date
+    elif raw_date is not None:
+        event_date = raw_date
+    else:
+        event_date = flat.get("event_date")
+    flat["event_date"] = event_date
+    if "date" in flat:
+        flat["date"] = event_date
+
+    red_totals = data.get("red_judge_totals", raw_mapping.get("red_judge_totals"))
+    blue_totals = data.get("blue_judge_totals", raw_mapping.get("blue_judge_totals"))
+    if red_totals is not None:
+        flat["red_fighter_total_pts"] = red_totals
+    if blue_totals is not None:
+        flat["blue_fighter_total_pts"] = blue_totals
+    return flat
+
+
+def _normalize_scorecards_input(scorecards: Any) -> list[dict[str, Any]]:
+    if isinstance(scorecards, pd.DataFrame):
+        return [
+            _flatten_scorecard_row(record)
+            for record in scorecards.to_dict(orient="records")
+        ]
+    if isinstance(scorecards, pd.Series):
+        return [_flatten_scorecard_row(scorecards.to_dict())]
+    if isinstance(scorecards, Mapping):
+        return [_flatten_scorecard_row(scorecards)]
+    if _is_scorecard_observation(scorecards):
+        return [_flatten_scorecard_row(scorecards)]
+    if isinstance(scorecards, Sequence) and not isinstance(
+        scorecards, (str, bytes, bytearray)
+    ):
+        items = list(scorecards)
+        if items and all(
+            _is_scorecard_observation(item) or _is_observation_mapping(item)
+            for item in items
+        ):
+            return [_flatten_scorecard_row(item) for item in items]
+    raise TypeError(
+        "scorecards must be a pandas DataFrame, mapping, ScorecardObservation, "
+        "or sequence of ScorecardObservation records"
+    )
+
+
+def _confidence_from_evidence(evidence: Any) -> Any:
+    if evidence is None or isinstance(evidence, (str, bytes, bytearray)):
+        return None
+    if isinstance(evidence, Mapping):
+        min_confidence = evidence.get("min_confidence")
+        if not _is_blank(min_confidence):
+            return min_confidence
+        if "tokens" in evidence:
+            return _confidence_from_evidence(evidence["tokens"])
+        token_values = [
+            value
+            for value in evidence.values()
+            if isinstance(value, Mapping) or hasattr(value, "confidence")
+        ]
+        if not token_values:
+            return None
+        return _confidence_from_evidence(token_values)
+    if not isinstance(evidence, Sequence):
+        return None
+    confidences: list[Any] = []
+    for token in evidence:
+        if isinstance(token, Mapping):
+            confidence = token.get("confidence")
+        else:
+            confidence = getattr(token, "confidence", None)
+        if confidence is not None and not _is_blank(confidence):
+            confidences.append(confidence)
+    if not confidences:
+        return None
+    return confidences
 
 
 def _first_text_value(row: Mapping[str, Any], columns: Sequence[str]) -> str:
@@ -714,6 +962,8 @@ def _extract_raw_confidence(row: Mapping[str, Any]) -> Any:
     for column in _CONFIDENCE_COLUMNS:
         if column in row and not _is_blank(row[column]):
             return row[column]
+    if "evidence" in row:
+        return _confidence_from_evidence(row["evidence"])
     return None
 
 
@@ -795,14 +1045,30 @@ def _prepare_trusted_fights(trusted_fights: pd.DataFrame) -> pd.DataFrame:
         trusted = trusted_fights.copy()
 
     trusted = trusted.reset_index(drop=True)
+    identity_statuses = (
+        trusted["identity_status"].tolist()
+        if "identity_status" in trusted.columns
+        else [None] * len(trusted)
+    )
     seen_fight_ids: set[str] = set()
-    for position, raw_fight_id in enumerate(trusted["fight_id"].tolist()):
+    for position, (raw_fight_id, raw_identity_status) in enumerate(
+        zip(trusted["fight_id"].tolist(), identity_statuses)
+    ):
+        identity_status = (
+            ""
+            if _is_blank(raw_identity_status)
+            else _text(raw_identity_status).lower()
+        )
         if _is_placeholded_text(raw_fight_id):
+            if identity_status == "legacy_fallback":
+                continue
             raise ValueError(
                 f"trusted_fights has missing or invalid fight_id at row {position}"
             )
         fight_id = str(raw_fight_id).strip()
         if fight_id.lower() in _MISSING_IDENTIFIER_TOKENS:
+            if identity_status == "legacy_fallback":
+                continue
             raise ValueError(
                 f"trusted_fights has missing or invalid fight_id at row {position}"
             )
@@ -816,10 +1082,17 @@ def _build_fight_refs(trusted: pd.DataFrame) -> list[_FightRef]:
     refs: list[_FightRef] = []
     for row_index, row in enumerate(trusted.to_dict(orient="records")):
         row_dict = dict(row)
+        raw_fight_id = row_dict.get("fight_id")
+        raw_identity_status = row_dict.get("identity_status")
+        identity_status = (
+            "" if _is_blank(raw_identity_status) else _text(raw_identity_status).lower()
+        )
+        fight_id = "" if _is_placeholded_text(raw_fight_id) else str(raw_fight_id).strip()
+        is_legacy_fallback = identity_status == "legacy_fallback" and not fight_id
         refs.append(
             _FightRef(
                 row_index=row_index,
-                fight_id=str(row_dict["fight_id"]).strip(),
+                fight_id=fight_id,
                 red_name_raw=row_dict.get("red_fighter_name"),
                 blue_name_raw=row_dict.get("blue_fighter_name"),
                 event_date_raw=row_dict.get("event_date"),
@@ -827,6 +1100,10 @@ def _build_fight_refs(trusted: pd.DataFrame) -> list[_FightRef]:
                 blue_name_norm=normalize_fighter_name(row_dict.get("blue_fighter_name")),
                 event_date_norm=normalize_event_date(row_dict.get("event_date")),
                 row=row_dict,
+                identity_status=identity_status,
+                legacy_key=(
+                    legacy_identity_key_string(row_dict) if is_legacy_fallback else ""
+                ),
             )
         )
     return refs
@@ -862,6 +1139,8 @@ def _find_candidates(
 ) -> list[tuple[_FightRef, str]]:
     candidates: list[tuple[_FightRef, str]] = []
     for ref in fight_refs:
+        if ref.is_legacy_fallback or not ref.fight_id:
+            continue
         if ref.red_name_norm is None or ref.blue_name_norm is None:
             continue
         if ref.red_name_norm == ref.blue_name_norm:
@@ -1095,12 +1374,10 @@ def _evaluate_scorecard(
                 )
 
     # 4. Optional OCR confidence and parser quality state.
-    confidence_failed = False
     raw_confidence = _extract_raw_confidence(row)
     if raw_confidence is not None:
         confidence_value, confidence_error = _parse_confidence_value(raw_confidence)
         if confidence_error is not None:
-            confidence_failed = True
             evaluated.checks.append(
                 _check(
                     SCORECARD_OCR_CONFIDENCE,
@@ -1111,7 +1388,6 @@ def _evaluate_scorecard(
         elif confidence_value is not None:
             evaluated.ocr_confidence = confidence_value
             if confidence_value < DEFAULT_MIN_OCR_CONFIDENCE:
-                confidence_failed = True
                 evaluated.checks.append(
                     _check(
                         SCORECARD_OCR_CONFIDENCE,
@@ -1129,13 +1405,18 @@ def _evaluate_scorecard(
                         f"threshold={DEFAULT_MIN_OCR_CONFIDENCE:.3f}",
                     )
                 )
-    if evaluated.source_record_state == RECORD_STATE_QUARANTINED and not confidence_failed:
+    if (
+        evaluated.source_record_state == RECORD_STATE_QUARANTINED
+        and not _has_hard_failure(evaluated.checks)
+    ):
+        # A parser quarantine that is not explained by a field-level check
+        # still quarantines the attachment, without blaming OCR confidence.
+        source_detail = "source scorecard quality state=quarantined"
+        parse_error = row.get("parse_error")
+        if isinstance(parse_error, str) and parse_error.strip():
+            source_detail = f"{source_detail}; parse_error={parse_error.strip()}"
         evaluated.checks.append(
-            _check(
-                SCORECARD_OCR_CONFIDENCE,
-                CHECK_RESULT_FAIL,
-                "source scorecard quality state=quarantined",
-            )
+            _check(SCORECARD_OCR_STRUCTURE, CHECK_RESULT_FAIL, source_detail)
         )
 
     # 5. Align scores to the fight's red/blue corners and check outcome consistency.
@@ -1214,6 +1495,7 @@ def _evaluate_scorecard(
                 )
             )
 
+    evaluated.checks = _dedupe_checks(evaluated.checks)
     return evaluated
 
 
@@ -1264,8 +1546,11 @@ def _resolve_duplicate_attachments(evaluated: Sequence[_EvaluatedScorecard]) -> 
                 f"scorecard_ids={json.dumps(scorecard_ids, separators=(',', ':'))}"
             )
             for record in group:
-                record.checks.append(
-                    _check(SCORECARD_MATCH_MISMATCH, CHECK_RESULT_FAIL, detail)
+                record.checks = _dedupe_checks(
+                    [
+                        *record.checks,
+                        _check(SCORECARD_MATCH_MISMATCH, CHECK_RESULT_FAIL, detail),
+                    ]
                 )
         elif len(group) > 1:
             canonical = group[0]
@@ -1409,7 +1694,7 @@ def _empty_frame(columns: Sequence[str]) -> pd.DataFrame:
 
 def attach_scorecards_to_trusted_fights(
     trusted_fights: pd.DataFrame,
-    scorecards: pd.DataFrame,
+    scorecards: Any,
     certified_rounds: pd.DataFrame | None = None,
 ) -> ScorecardAttachmentResult:
     """Attach uniquely matched, audited scorecards to trusted fight totals.
@@ -1422,8 +1707,12 @@ def attach_scorecards_to_trusted_fights(
         ``valid`` and ``warning`` rows are kept and ``quarantined`` rows are
         excluded from candidate matching and merged output.
     scorecards:
-        Normalized/parsed OCR scorecard observations.  Missing or malformed
-        fields are quarantined rather than raised when rows are processed.
+        Normalized/parsed OCR scorecard data as a DataFrame, flat mapping,
+        ``ScorecardObservation``, ``dataclasses.asdict(observation)``,
+        ``observation.to_dict()``, or a sequence of observations.  Nested
+        ``raw``/``normalized``/``evidence`` payloads and judge-total aliases
+        are flattened; missing or malformed fields are quarantined rather than
+        raised when records are processed.
     certified_rounds:
         Optional certified per-round frame.  Scorecard failures never alter it;
         it is returned unchanged as a passthrough convenience.
@@ -1437,11 +1726,10 @@ def attach_scorecards_to_trusted_fights(
         ``checks`` holds every emitted check outcome.
     """
 
-    if not isinstance(scorecards, pd.DataFrame):
-        raise TypeError("scorecards must be a pandas DataFrame")
     if certified_rounds is not None and not isinstance(certified_rounds, pd.DataFrame):
         raise TypeError("certified_rounds must be a pandas DataFrame or None")
 
+    scorecard_rows = _normalize_scorecards_input(scorecards)
     trusted = _prepare_trusted_fights(trusted_fights)
     fight_refs = _build_fight_refs(trusted)
     fight_refs_by_index: dict[int, _FightRef] = {
@@ -1450,13 +1738,11 @@ def attach_scorecards_to_trusted_fights(
 
     evaluated: list[_EvaluatedScorecard] = []
     seen_scorecard_ids: set[str] = set()
-    if not scorecards.empty:
-        for position, row in enumerate(scorecards.to_dict(orient="records")):
-            row_dict = dict(row)
-            scorecard_id = _build_scorecard_id(row_dict, position, seen_scorecard_ids)
-            evaluated.append(
-                _evaluate_scorecard(position, scorecard_id, row_dict, fight_refs)
-            )
+    for position, row_dict in enumerate(scorecard_rows):
+        scorecard_id = _build_scorecard_id(row_dict, position, seen_scorecard_ids)
+        evaluated.append(
+            _evaluate_scorecard(position, scorecard_id, row_dict, fight_refs)
+        )
 
     _resolve_duplicate_attachments(evaluated)
 
@@ -1548,7 +1834,11 @@ def attach_scorecards_to_trusted_fights(
             "blue_fighter_total_pts": None,
         }
 
-        accepted = accepted_by_fight_id.get(fight_id)
+        accepted = (
+            None
+            if fight_ref.is_legacy_fallback
+            else accepted_by_fight_id.get(fight_id)
+        )
         if accepted is not None:
             base.update(
                 {
@@ -1568,7 +1858,11 @@ def attach_scorecards_to_trusted_fights(
                 }
             )
         else:
-            rejected = rejected_by_fight_id.get(fight_id)
+            rejected = (
+                None
+                if fight_ref.is_legacy_fallback
+                else rejected_by_fight_id.get(fight_id)
+            )
             if rejected:
                 rejected_sorted = sorted(
                     rejected, key=lambda item: item[0].scorecard_id

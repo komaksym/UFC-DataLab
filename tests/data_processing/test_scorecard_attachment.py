@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from typing import Any
 
@@ -38,6 +39,11 @@ from src.data_processing.scorecard_attachment import (
     normalize_event_date,
     normalize_fighter_name,
     normalize_judge_totals,
+)
+from src.scorecard_OCR.config import PARSER_VERSION
+from src.scorecard_OCR.observations import (
+    build_observation_from_ocr_result,
+    parse_judge_score,
 )
 
 
@@ -142,6 +148,43 @@ def check_codes_with_results(
     if result_value is not None:
         frame = frame.loc[frame["check_result"] == result_value]
     return set(zip(frame["check_code"].tolist(), frame["check_result"].tolist()))
+
+
+def assert_single_outcome_per_check_code(
+    result: ScorecardAttachmentResult, scorecard_id: str
+) -> None:
+    frame = checks_for(result, scorecard_id)
+    assert frame["check_code"].is_unique, (
+        f"duplicate check codes for {scorecard_id}: "
+        f"{frame['check_code'].tolist()}"
+    )
+
+
+def _ocr_item(text: str, confidence: float = 0.95) -> list[Any]:
+    return [[[0, 0], [10, 0], [10, 10], [0, 10]], (text, confidence)]
+
+
+def _make_observation() -> Any:
+    tokens = [
+        "BRANDON MORENO",
+        "vs.",
+        "AMIR ALBAZI",
+        "11/02/2024",
+        "49",
+        "Total",
+        "46",
+        "50",
+        "Total",
+        "45",
+        "50",
+        "Total",
+        "45",
+    ]
+    raw_result = [[_ocr_item(text) for text in tokens]]
+    return build_observation_from_ocr_result(
+        "data/scorecards/scraped_scorecard_images/new_version_scorecards_v2/0.jpg",
+        raw_result,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1026,16 +1069,31 @@ def test_ocr_confidence_and_parser_quality_state_are_exposed() -> None:
     ) in check_codes_with_results(high_result, "sc-high")
 
     parser_quarantined = pd.DataFrame(
-        [make_scorecard("sc-parser-bad", record_state=RECORD_STATE_QUARANTINED)]
+        [
+            make_scorecard(
+                "sc-parser-bad",
+                record_state=RECORD_STATE_QUARANTINED,
+                ocr_confidence=0.95,
+            )
+        ]
     )
     parser_bad_result = attach_scorecards_to_trusted_fights(trusted, parser_quarantined)
     assert len(parser_bad_result.attachments) == 0
     assert len(parser_bad_result.quarantine) == 1
     assert (
         parser_bad_result.quarantine.iloc[0]["check_code"]
-        == SCORECARD_OCR_CONFIDENCE
+        == SCORECARD_OCR_STRUCTURE
     )
     assert "quarantined" in parser_bad_result.quarantine.iloc[0]["detail"]
+    assert_single_outcome_per_check_code(parser_bad_result, "sc-parser-bad")
+    assert (
+        SCORECARD_OCR_CONFIDENCE,
+        CHECK_RESULT_PASS,
+    ) in check_codes_with_results(parser_bad_result, "sc-parser-bad")
+    assert (
+        SCORECARD_OCR_CONFIDENCE,
+        CHECK_RESULT_FAIL,
+    ) not in check_codes_with_results(parser_bad_result, "sc-parser-bad")
 
     parser_warning = pd.DataFrame(
         [make_scorecard("sc-parser-warn", record_state=RECORD_STATE_WARNING)]
@@ -1149,6 +1207,304 @@ def test_no_contest_scorecard_does_not_fail_outcome_consistency() -> None:
     assert result.attachments.iloc[0]["record_state"] == RECORD_STATE_VALID
     assert result.merged.loc[0, "fight_outcome"] == "no_contest"
     assert result.merged.loc[0, "record_state"] == RECORD_STATE_WARNING
+
+
+def test_attach_accepts_scorecard_observation_dict_and_asdict() -> None:
+    trusted = pd.DataFrame(
+        [
+            make_fight(
+                "fight-1",
+                red_name="BRANDON MORENO",
+                blue_name="AMIR ALBAZI",
+                event_date="02/11/2024",
+                fight_outcome="red_win",
+            )
+        ]
+    )
+    observation = _make_observation()
+    assert observation.record_state == RECORD_STATE_VALID
+    payloads: list[tuple[str, Any]] = [
+        ("observation", observation),
+        ("to_dict", observation.to_dict()),
+        ("asdict", dataclasses.asdict(observation)),
+    ]
+
+    for label, payload in payloads:
+        result = attach_scorecards_to_trusted_fights(trusted, payload)
+        assert len(result.attachments) == 1, label
+        attachment = result.attachments.iloc[0]
+        assert attachment["scorecard_match_status"] == "unique"
+        assert attachment["fight_id"] == "fight-1"
+        assert attachment["scorecard_red_fighter_name"] == "BRANDON MORENO"
+        assert attachment["scorecard_blue_fighter_name"] == "AMIR ALBAZI"
+        assert attachment["normalized_event_date"] == "2024-11-02"
+        assert attachment["red_fighter_total_pts"] == "49 50 50"
+        assert attachment["blue_fighter_total_pts"] == "46 45 45"
+        assert attachment["source_image"] == (
+            "data/scorecards/scraped_scorecard_images/"
+            "new_version_scorecards_v2/0.jpg"
+        )
+        assert attachment["parser_version"] == PARSER_VERSION
+        assert attachment["ocr_confidence"] == pytest.approx(0.95)
+        assert attachment["record_state"] == RECORD_STATE_VALID
+        assert (
+            result.merged.loc[0, "scorecard_attachment_status"]
+            == ATTACHMENT_STATUS_ATTACHED
+        )
+        assert len(result.quarantine) == 0
+        assert_single_outcome_per_check_code(result, attachment["scorecard_id"])
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_result", "expected_status", "expected_confidence"),
+    [
+        (
+            {"evidence": {"min_confidence": 0.95}},
+            CHECK_RESULT_PASS,
+            ATTACHMENT_STATUS_ATTACHED,
+            0.95,
+        ),
+        (
+            {"evidence": {"min_confidence": 0.42}},
+            CHECK_RESULT_FAIL,
+            ATTACHMENT_STATUS_QUARANTINED,
+            0.42,
+        ),
+        (
+            {"evidence.min_confidence": 0.95},
+            CHECK_RESULT_PASS,
+            ATTACHMENT_STATUS_ATTACHED,
+            0.95,
+        ),
+        (
+            {"evidence.min_confidence": 0.42},
+            CHECK_RESULT_FAIL,
+            ATTACHMENT_STATUS_QUARANTINED,
+            0.42,
+        ),
+        (
+            {"evidence": [{"text": "balanced", "confidence": 0.95}]},
+            CHECK_RESULT_PASS,
+            ATTACHMENT_STATUS_ATTACHED,
+            0.95,
+        ),
+        (
+            {
+                "evidence": [
+                    {"text": "balanced", "confidence": 0.95},
+                    {"text": "low", "confidence": 0.42},
+                ]
+            },
+            CHECK_RESULT_FAIL,
+            ATTACHMENT_STATUS_QUARANTINED,
+            0.42,
+        ),
+        (
+            {"ocr_confidence_min": 0.95},
+            CHECK_RESULT_PASS,
+            ATTACHMENT_STATUS_ATTACHED,
+            0.95,
+        ),
+        (
+            {"ocr_confidence_min": 0.42},
+            CHECK_RESULT_FAIL,
+            ATTACHMENT_STATUS_QUARANTINED,
+            0.42,
+        ),
+    ],
+)
+def test_attachment_reads_confidence_from_nested_and_flat_shapes(
+    overrides: dict[str, Any],
+    expected_result: str,
+    expected_status: str,
+    expected_confidence: float,
+) -> None:
+    trusted = pd.DataFrame([make_fight("fight-1", fight_outcome="red_win")])
+    scorecards = pd.DataFrame([make_scorecard("sc-conf", **overrides)])
+
+    result = attach_scorecards_to_trusted_fights(trusted, scorecards)
+
+    assert result.merged.loc[0, "scorecard_attachment_status"] == expected_status
+    assert result.merged.loc[0, "scorecard_ocr_confidence"] == pytest.approx(
+        expected_confidence
+    )
+    assert (
+        SCORECARD_OCR_CONFIDENCE,
+        expected_result,
+    ) in check_codes_with_results(result, "sc-conf")
+    assert_single_outcome_per_check_code(result, "sc-conf")
+
+
+def test_leading_zero_judge_totals_rejected_consistently() -> None:
+    assert parse_judge_score("05") is None
+    assert normalize_judge_totals("05 48 48") is None
+    assert normalize_judge_totals(["05", "48", "48"]) is None
+    assert normalize_judge_totals("0 48 48") == (0, 48, 48)
+
+    trusted = pd.DataFrame([make_fight("fight-1")])
+    scorecards = pd.DataFrame(
+        [make_scorecard("sc-leading-zero", red_pts="05 48 48")]
+    )
+    result = attach_scorecards_to_trusted_fights(trusted, scorecards)
+
+    assert len(result.attachments) == 0
+    assert len(result.quarantine) == 1
+    assert result.quarantine.iloc[0]["check_code"] == SCORECARD_JUDGE_TOTALS_VALID
+    assert "invalid judge total token '05'" in result.quarantine.iloc[0]["detail"]
+    assert_single_outcome_per_check_code(result, "sc-leading-zero")
+
+
+@pytest.mark.parametrize("legacy_fight_id", ["", pd.NA])
+def test_legacy_fallback_warning_fight_preserved_without_attaching(
+    legacy_fight_id: Any,
+) -> None:
+    trusted = pd.DataFrame(
+        [
+            make_fight("fight-1"),
+            make_fight(
+                legacy_fight_id,
+                red_name="BRYCE MITCHELL",
+                blue_name="CHARLES ROSA",
+                event_date="09/05/2020",
+                fight_outcome="red_win",
+                record_state="warning",
+                identity_status="legacy_fallback",
+                red_fighter_id="",
+                blue_fighter_id="",
+                event_id="",
+                prefix="legacy",
+                event_name="UFC 249",
+                method="Decision",
+                round=3,
+                time="5:00",
+            ),
+        ]
+    )
+    scorecards = pd.DataFrame(
+        [
+            make_scorecard(
+                "sc-stable",
+                red_name="ALEXANDER VOLKANOVSKI",
+                blue_name="MAX HOLLOWAY",
+                event_date="27/01/2019",
+                red_pts="49 48 48",
+                blue_pts="46 47 47",
+            ),
+            make_scorecard(
+                "sc-legacy",
+                red_name="BRYCE MITCHELL",
+                blue_name="CHARLES ROSA",
+                event_date="09/05/2020",
+                red_pts="30 30 30",
+                blue_pts="27 27 27",
+            ),
+        ]
+    )
+
+    result = attach_scorecards_to_trusted_fights(trusted, scorecards)
+
+    assert len(result.merged) == 2
+    assert len(result.attachments) == 1
+    assert result.attachments.iloc[0]["scorecard_id"] == "sc-stable"
+    assert result.attachments.iloc[0]["fight_id"] == "fight-1"
+    legacy_row = result.merged.iloc[1]
+    for column in trusted.columns:
+        expected = trusted.iloc[1][column]
+        actual = legacy_row[column]
+        if pd.isna(expected):
+            assert pd.isna(actual), column
+        else:
+            assert actual == expected, column
+    assert legacy_row["identity_status"] == "legacy_fallback"
+    assert legacy_row["record_state"] == RECORD_STATE_WARNING
+    assert legacy_row["scorecard_attachment_status"] == ATTACHMENT_STATUS_ABSENT
+    assert legacy_row["scorecard_match_status"] == "none"
+    assert pd.isna(legacy_row["scorecard_id"])
+    assert pd.isna(legacy_row["red_fighter_total_pts"])
+    assert len(result.quarantine) == 1
+    assert result.quarantine.iloc[0]["scorecard_id"] == "sc-legacy"
+    assert result.quarantine.iloc[0]["check_code"] == SCORECARD_MATCH_UNIQUE
+
+    invalid_missing_id = pd.DataFrame(
+        [make_fight("", record_state="warning")]
+    )
+    with pytest.raises(ValueError, match="missing or invalid fight_id"):
+        attach_scorecards_to_trusted_fights(
+            invalid_missing_id, pd.DataFrame([make_scorecard("sc-1")])
+        )
+    invalid_stable = pd.DataFrame(
+        [make_fight("", identity_status="stable", record_state="warning")]
+    )
+    with pytest.raises(ValueError, match="missing or invalid fight_id"):
+        attach_scorecards_to_trusted_fights(
+            invalid_stable, pd.DataFrame([make_scorecard("sc-1")])
+        )
+
+
+def test_parser_quarantine_high_confidence_does_not_fail_ocr_confidence() -> None:
+    trusted = pd.DataFrame([make_fight("fight-1", fight_outcome="red_win")])
+    scorecards = pd.DataFrame(
+        [
+            make_scorecard(
+                "sc-parser-high",
+                record_state=RECORD_STATE_QUARANTINED,
+                ocr_confidence=0.95,
+            )
+        ]
+    )
+
+    result = attach_scorecards_to_trusted_fights(trusted, scorecards)
+
+    assert len(result.attachments) == 0
+    assert len(result.quarantine) == 1
+    assert result.quarantine.iloc[0]["check_code"] == SCORECARD_OCR_STRUCTURE
+    assert "quarantined" in result.quarantine.iloc[0]["detail"]
+    assert_single_outcome_per_check_code(result, "sc-parser-high")
+    assert (
+        SCORECARD_OCR_CONFIDENCE,
+        CHECK_RESULT_PASS,
+    ) in check_codes_with_results(result, "sc-parser-high")
+    assert (
+        SCORECARD_OCR_CONFIDENCE,
+        CHECK_RESULT_FAIL,
+    ) not in check_codes_with_results(result, "sc-parser-high")
+
+
+def test_conflicting_duplicate_scorecards_replace_outcome_pass_with_fail() -> None:
+    trusted = pd.DataFrame([make_fight("fight-1", fight_outcome="red_win")])
+    scorecards = pd.DataFrame(
+        [
+            make_scorecard("sc-a", red_pts="49 48 48", blue_pts="46 47 47"),
+            make_scorecard("sc-b", red_pts="50 49 49", blue_pts="45 46 46"),
+            make_scorecard(
+                "sc-claimed",
+                fight_id="fight-other",
+                red_pts="49 48 48",
+                blue_pts="46 47 47",
+            ),
+        ]
+    )
+
+    result = attach_scorecards_to_trusted_fights(trusted, scorecards)
+
+    assert len(result.attachments) == 0
+    for scorecard_id in ("sc-a", "sc-b", "sc-claimed"):
+        assert_single_outcome_per_check_code(result, scorecard_id)
+        codes = check_codes_with_results(result, scorecard_id)
+        assert (SCORECARD_MATCH_MISMATCH, CHECK_RESULT_PASS) not in codes
+        assert (SCORECARD_MATCH_MISMATCH, CHECK_RESULT_FAIL) in codes
+    conflict_ids = set(
+        result.quarantine.loc[
+            result.quarantine["check_code"] == SCORECARD_MATCH_MISMATCH,
+            "scorecard_id",
+        ].tolist()
+    )
+    assert conflict_ids == {"sc-a", "sc-b", "sc-claimed"}
+    claimed_detail = result.quarantine.loc[
+        result.quarantine["scorecard_id"] == "sc-claimed", "detail"
+    ].iloc[0]
+    assert "claimed fight_id=fight-other" in claimed_detail
+    assert "scorecard_outcome=red_win agrees with fight_outcome=red_win" in claimed_detail
 
 
 def test_invalid_trusted_fights_raise_value_errors() -> None:
