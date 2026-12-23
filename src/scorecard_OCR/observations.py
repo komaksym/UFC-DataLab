@@ -6,6 +6,8 @@ records explicit check outcomes and a record state. Parsing never raises for a
 bad scorecard; failures stay reviewable as quarantined observations.
 """
 
+from __future__ import annotations
+
 import datetime
 import math
 import re

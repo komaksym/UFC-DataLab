@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import pytest
 from scrapy.http import HtmlResponse, Request
 
@@ -25,7 +27,11 @@ def live_fight_html(
     red_nickname: str = '"Red Nick"',
     blue_nickname: str = "",
     details_html: str | None = None,
+    bonus_src: str = "",
 ) -> str:
+    bonus_html = (
+        f'<img src="{bonus_src}" alt="" class="bonus-icon">' if bonus_src else ""
+    )
     if details_html is None:
         details_html = (
             '<i class="b-fight-details__text-item"><span>Judge One</span> 29 - 28.</i>'
@@ -62,6 +68,7 @@ def live_fight_html(
         <div class="b-fight-details__fight">
           <div class="b-fight-details__fight-head">
             <i class="b-fight-details__fight-title">
+              {bonus_html}
               Lightweight Bout
             </i>
           </div>
@@ -303,6 +310,36 @@ class TestLiveMarkupSupport:
         details = " ".join(" ".join(part.split()) for part in result["details"])
         assert details == "Judge One 29 - 28. Judge Two 29 - 28."
         assert str(result["bout_type"]).strip() == "Lightweight Bout"
+
+    @pytest.mark.parametrize(
+        ("bonus_src", "expected"),
+        [
+            ("/static/img/perf.60f088ccf1de.png", "perf"),
+            ("/static/img/fight.e40813a57457.png", "fight"),
+            ("/static/img/belt.667745c3d6ce.png", "belt"),
+            ("https://ufcstats.com/static/img/perf.png", "perf"),
+            ("https://ufcstats.com/static/img/fight.png", "fight"),
+            ("https://ufcstats.com/static/img/belt.png", "belt"),
+            ("fight_page_files/belt.png", "belt"),
+        ],
+    )
+    def test_parse_fight_general_data_extracts_bonus_type_from_icon_url(
+        self, bonus_src: str, expected: str
+    ) -> None:
+        response = response_from_html(live_fight_html(bonus_src=bonus_src))
+        item = FightData()
+
+        result = self.spider.parse_fight_general_data(response, item)
+
+        assert result["bonus"] == expected
+
+    def test_parse_fight_general_data_uses_dash_without_bonus_icon(self) -> None:
+        response = response_from_html(live_fight_html())
+        item = FightData()
+
+        result = self.spider.parse_fight_general_data(response, item)
+
+        assert result["bonus"] == "-"
 
     def test_parse_fight_general_data_reads_live_details_free_text(self) -> None:
         response = response_from_html(

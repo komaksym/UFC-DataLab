@@ -213,13 +213,15 @@ class StatsPipeline:
                 adapter[nickname] = re.sub(r'["\\]', "", adapter.get(nickname) or "")
 
     def process_bonus(self, adapter: ItemAdapter) -> None:
-        """Extract bonus type from image source."""
+        """Extract bonus type from image source or a normalized token."""
 
         bonus = adapter.get("bonus")
         if bonus and bonus != "-":
-            try:
-                adapter["bonus"] = re.findall(r"\w+(?=\.png)", bonus)[0]
-            except IndexError:
+            filename = str(bonus).replace("\\", "/").rsplit("/", 1)[-1]
+            bonus_type = filename.split(".", 1)[0].strip()
+            if bonus_type:
+                adapter["bonus"] = bonus_type
+            else:
                 logger.warning(f"Could not extract bonus type from: {bonus}")
                 adapter["bonus"] = "-"
 

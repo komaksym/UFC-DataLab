@@ -239,6 +239,26 @@ class TestStatsPipeline:
             f"Bonus processing failed.\nExpected: {self.fight_data_processed}\nGot: {self.fight_data_raw}"
         )
 
+    @pytest.mark.parametrize(
+        ("raw_bonus", "expected"),
+        [
+            ("/static/img/perf.60f088ccf1de.png", "perf"),
+            ("/static/img/fight.e40813a57457.png", "fight"),
+            ("/static/img/belt.667745c3d6ce.png", "belt"),
+            ("perf", "perf"),
+        ],
+    )
+    def test_process_bonus_handles_hashed_urls_and_normalized_tokens(
+        self, raw_bonus: str, expected: str
+    ) -> None:
+        """Pipeline preserves normalized tokens and strips hashed filenames."""
+
+        data = {"bonus": raw_bonus}
+
+        self.pipeline.process_bonus(ItemAdapter(data))
+
+        assert data["bonus"] == expected
+
     @pytest.fixture
     def mock_pct_raw(self) -> None:
         """Mock raw version of 'pct' features."""
