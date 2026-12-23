@@ -168,17 +168,19 @@
           "BLUE_FIGHTER_ID_REQUIRED": 8737,
           "CONTROL_TIME_VALID": 181,
           "CONTROL_TIME_WITHIN_DURATION": 181,
-          "DECISION_FINISH_ROUND": 4659,
+          "DECISION_FINISH_ROUND": 4831,
           "ELAPSED_TIME_WITHIN_ROUND": 29,
           "EVENT_ID_REQUIRED": 8737,
           "FIGHTER_IDS_DISTINCT": 8737,
           "FIGHT_ID_CONFLICT": 8737,
           "FIGHT_ID_REQUIRED": 8737,
+          "IDENTITY_LEGACY_FALLBACK": 284,
+          "LEGACY_FALLBACK_KEY_REQUIRED": 284,
           "RED_FIGHTER_ID_REQUIRED": 8737,
           "ROUND_WITHIN_SCHEDULE": 29,
           "SCHEDULED_ROUNDS_AVAILABLE": 29,
           "VALUE_NON_NEGATIVE": 181,
-          "ZERO_DENOMINATOR_PERCENTAGE": 3708
+          "ZERO_DENOMINATOR_PERCENTAGE": 3804
         }
       },
       "round_set": {
@@ -192,9 +194,9 @@
         "not_checked_by_code": {
           "ROUND_CONTROL_TIME_VALID": 8737,
           "ROUND_COUNT_VALID": 8737,
-          "ROUND_DECISION_FINISH_ROUND": 8737,
+          "ROUND_DECISION_FINISH_ROUND": 8909,
           "ROUND_FIGHT_ID_REQUIRED": 8737,
-          "ROUND_FINISH_WITHIN_SCHEDULE": 8737,
+          "ROUND_FINISH_WITHIN_SCHEDULE": 8739,
           "ROUND_KEY_UNIQUE": 8737,
           "ROUND_NUMBER_VALID": 8737,
           "ROUND_PAIR_PARSE": 8737,
@@ -265,18 +267,20 @@
       "BLUE_FIGHTER_ID_REQUIRED": 8737,
       "CONTROL_TIME_VALID": 181,
       "CONTROL_TIME_WITHIN_DURATION": 181,
-      "DECISION_FINISH_ROUND": 4659,
+      "DECISION_FINISH_ROUND": 4831,
       "ELAPSED_TIME_WITHIN_ROUND": 29,
       "EVENT_ID_REQUIRED": 8737,
       "FIGHTER_IDS_DISTINCT": 8737,
       "FIGHT_ID_CONFLICT": 8737,
       "FIGHT_ID_REQUIRED": 8737,
+      "IDENTITY_LEGACY_FALLBACK": 284,
+      "LEGACY_FALLBACK_KEY_REQUIRED": 284,
       "RED_FIGHTER_ID_REQUIRED": 8737,
       "ROUND_CONTROL_TIME_VALID": 8737,
       "ROUND_COUNT_VALID": 8737,
-      "ROUND_DECISION_FINISH_ROUND": 8737,
+      "ROUND_DECISION_FINISH_ROUND": 8909,
       "ROUND_FIGHT_ID_REQUIRED": 8737,
-      "ROUND_FINISH_WITHIN_SCHEDULE": 8737,
+      "ROUND_FINISH_WITHIN_SCHEDULE": 8739,
       "ROUND_KEY_UNIQUE": 8737,
       "ROUND_NUMBER_VALID": 8737,
       "ROUND_PAIR_PARSE": 8737,
@@ -291,11 +295,11 @@
       "ROUND_WITHIN_SCHEDULE": 29,
       "SCHEDULED_ROUNDS_AVAILABLE": 29,
       "VALUE_NON_NEGATIVE": 181,
-      "ZERO_DENOMINATOR_PERCENTAGE": 3708
+      "ZERO_DENOMINATOR_PERCENTAGE": 3804
     }
   },
   "fight_totals": {
-    "annotated_records": 8737,
+    "annotated_records": 9021,
     "coalesced_identical_duplicates": 0,
     "conflicting_fight_id_groups": 0,
     "duplicate_fight_id_groups": 0,
@@ -303,7 +307,7 @@
     "identity_status_counts": {
       "invalid": 0,
       "legacy_fallback": 8737,
-      "stable": 0
+      "stable": 284
     },
     "missing_source_id_observations": {
       "blue_fighter_id": 8737,
@@ -312,19 +316,19 @@
       "red_fighter_id": 8737
     },
     "outcome_counts": {
-      "blue_win": 3083,
-      "draw": 65,
-      "no_contest": 91,
-      "red_win": 5496
+      "blue_win": 3216,
+      "draw": 67,
+      "no_contest": 92,
+      "red_win": 5644
     },
-    "output_all_bouts_rows": 8735,
-    "output_decisive_rows": 8579,
-    "output_merged_rows": 8735,
+    "output_all_bouts_rows": 9019,
+    "output_decisive_rows": 8860,
+    "output_merged_rows": 9019,
     "quarantined_records": 2,
-    "raw_observations": 8737,
-    "trusted_records": 8735,
-    "valid_records": 0,
-    "warning_records": 8735
+    "raw_observations": 9021,
+    "trusted_records": 9019,
+    "valid_records": 282,
+    "warning_records": 8737
   },
   "ocr_benchmark": {
     "adjudication": {
@@ -477,23 +481,23 @@
     }
   },
   "round_sets": {
-    "certified_output_rows": 0,
-    "certified_round_rows": 0,
-    "certified_round_sets": 0,
+    "certified_output_rows": 643,
+    "certified_round_rows": 643,
+    "certified_round_sets": 284,
     "coalesced_identical_round_duplicates": 0,
-    "fight_total_grains": 8737,
-    "fights_with_round_rows": 0,
+    "fight_total_grains": 9021,
+    "fights_with_round_rows": 284,
     "orphan_round_rows": 0,
     "orphan_round_sets": 0,
     "quarantined_round_sets": 0,
-    "raw_round_observations": 0,
-    "raw_round_set_groups": 0,
+    "raw_round_observations": 643,
+    "raw_round_set_groups": 284,
     "round_reconciliation_status_counts": {
       "incomplete": 0,
       "invalid": 0,
       "mismatch": 0,
-      "reconciled": 0,
-      "reconciled_with_not_checked": 0,
+      "reconciled": 282,
+      "reconciled_with_not_checked": 2,
       "unavailable": 8737
     },
     "round_table_missing_count": 8737,
@@ -503,7 +507,7 @@
   "scorecards": {
     "accepted_attached": 0,
     "attachment_status_counts": {
-      "absent": 8735,
+      "absent": 9019,
       "attached": 0,
       "quarantined": 0
     },
@@ -514,7 +518,7 @@
       "unique": 0,
       "unmatched": 2251
     },
-    "merged_absent_fights": 8735,
+    "merged_absent_fights": 9019,
     "merged_attached_fights": 0,
     "merged_quarantined_fights": 0,
     "orientation_counts": {
@@ -526,11 +530,11 @@
     "raw_observations": 2251
   },
   "source_coverage": {
-    "raw_event_count": 774,
-    "raw_event_date_max": "27/06/2026",
+    "raw_event_count": 796,
+    "raw_event_date_max": "12/12/2026",
     "raw_event_date_min": "11/03/1994",
-    "trusted_event_count": 774,
-    "trusted_event_date_max": "27/06/2026",
+    "trusted_event_count": 796,
+    "trusted_event_date_max": "12/12/2026",
     "trusted_event_date_min": "11/03/1994"
   }
 }

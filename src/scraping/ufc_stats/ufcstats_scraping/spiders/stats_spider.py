@@ -141,7 +141,10 @@ class StatsSpider(scrapy.Spider):
                     )
                     continue
 
-            yield scrapy.Request(url=event_link, callback=self.parse_event)
+            yield scrapy.Request(
+                url=response.urljoin(event_link),
+                callback=self.parse_event,
+            )
 
     def parse_event(self, response: Response) -> Iterator[Request]:
         """Extract event data and follow links to individual fights."""
@@ -154,7 +157,20 @@ class StatsSpider(scrapy.Spider):
             "event_url": self._source_url(response.url, EVENT_ID_PATTERN),
         }
 
-        fights_links: List[str] = response.css("tr.js-fight-details-click::attr(data-link)").getall()
+        fights_links: List[str] = []
+        seen_links: set[str] = set()
+        rows = response.css(
+            "tr[data-href], tr.js-fight-details-click, tr.row-clickable"
+        )
+        for row in rows:
+            fight_link = row.attrib.get("data-href") or row.attrib.get("data-link")
+            if not fight_link:
+                continue
+            resolved_link = response.urljoin(fight_link)
+            if resolved_link in seen_links:
+                continue
+            seen_links.add(resolved_link)
+            fights_links.append(resolved_link)
         for fight_link in fights_links:
             yield scrapy.Request(
                 url=fight_link,
@@ -237,21 +253,23 @@ class StatsSpider(scrapy.Spider):
         current_number: Optional[str] = None
         for node in table.xpath("./thead | ./tbody"):
             tag = getattr(node.root, "tag", "")
+            header_text = " ".join(
+                " ".join(node.xpath(".//text()").getall()).split()
+            )
+            if re.match(r"^Round\s+", header_text, re.IGNORECASE):
+                current_label = header_text
+                match = ROUND_NUMBER_PATTERN.search(header_text)
+                current_number = match.group(1) if match else (header_text or "-")
+                continue
             if tag == "thead":
-                header_text = " ".join(
-                    " ".join(node.xpath(".//text()").getall()).split()
-                )
-                if re.match(r"^Round\s+", header_text, re.IGNORECASE):
-                    current_label = header_text
-                    match = ROUND_NUMBER_PATTERN.search(header_text)
-                    current_number = match.group(1) if match else (header_text or "-")
-                else:
-                    current_label = None
-                    current_number = None
+                current_label = None
+                current_number = None
                 continue
             if current_number is None:
                 continue
             for tr in node.xpath("./tr"):
+                if not tr.xpath("./td"):
+                    continue
                 rows.append(
                     {
                         "round_number": current_number,
@@ -404,20 +422,27 @@ class StatsSpider(scrapy.Spider):
         event_href = response.xpath(
             "//h2[contains(@class, 'b-content__title')]/a/@href"
         ).get()
+        resolved_event_href = response.urljoin(event_href) if event_href else None
         event_id = event_data.get("event_id")
         event_url = event_data.get("event_url")
         if not event_id or event_id == "-":
-            event_id = self._extract_id(event_href, EVENT_ID_PATTERN)
+            event_id = self._extract_id(resolved_event_href, EVENT_ID_PATTERN)
         if not event_url or event_url == "-":
-            event_url = self._source_url(event_href, EVENT_ID_PATTERN)
+            event_url = self._source_url(resolved_event_href, EVENT_ID_PATTERN)
         fight_data_item["event_id"] = event_id or "-"
         fight_data_item["event_url"] = event_url or "-"
 
+        red_fighter_href = response.xpath(
+            f"{general_fight_base_path}[1]/div[1]/div/h3/a/@href"
+        ).get()
+        blue_fighter_href = response.xpath(
+            f"{general_fight_base_path}[1]/div[2]/div/h3/a/@href"
+        ).get()
         red_fighter_url = (
-            response.xpath(f"{general_fight_base_path}[1]/div[1]/div/h3/a/@href").get() or "-"
+            response.urljoin(red_fighter_href) if red_fighter_href else "-"
         )
         blue_fighter_url = (
-            response.xpath(f"{general_fight_base_path}[1]/div[2]/div/h3/a/@href").get() or "-"
+            response.urljoin(blue_fighter_href) if blue_fighter_href else "-"
         )
         fight_data_item["red_fighter_url"] = red_fighter_url
         fight_data_item["blue_fighter_url"] = blue_fighter_url
@@ -428,6 +453,78 @@ class StatsSpider(scrapy.Spider):
         fight_data_item["blue_corner"] = "blue"
         fight_data_item["source_provider"] = SOURCE_PROVIDER
         return fight_data_item
+
+    @staticmethod
+    def _extract_labeled_fight_fields(response: Response) -> Dict[str, Any]:
+        """Extract fight metadata by label rather than fragile node positions."""
+
+        field_map = {
+            "method": "method",
+            "round": "round",
+            "time": "time",
+            "time format": "time_format",
+            "referee": "referee",
+            "details": "details",
+        }
+        paragraph_xpath = (
+            "//p[contains(concat(' ', normalize-space(@class), ' '), "
+            "' b-fight-details__text ')]"
+        )
+        label_xpath = (
+            ".//*[contains(concat(' ', normalize-space(@class), ' '), "
+            "' b-fight-details__label ')]"
+        )
+        details_text_xpath = (
+            ".//text()[not(ancestor::*[contains(concat(' ', "
+            "normalize-space(@class), ' '), ' b-fight-details__label ')])]"
+        )
+        value_element_xpath = (
+            "./*[not(contains(concat(' ', normalize-space(@class), ' '), "
+            "' b-fight-details__label '))]"
+        )
+        fields: Dict[str, Any] = {}
+        for paragraph in response.xpath(paragraph_xpath):
+            for label in paragraph.xpath(label_xpath):
+                label_text = " ".join(
+                    (label.xpath("string(.)").get() or "").split()
+                )
+                key = label_text.rstrip(":").strip().lower()
+                field = field_map.get(key)
+                if field is None:
+                    continue
+                if field == "details":
+                    chunks = paragraph.xpath(details_text_xpath).getall()
+                    fields[field] = [chunk for chunk in chunks if chunk.strip()]
+                    continue
+                parent = label.xpath("..")
+                value_elements = parent.xpath(value_element_xpath)
+                if value_elements:
+                    value = "".join(
+                        "".join(element.xpath(".//text()").getall())
+                        for element in value_elements
+                    )
+                else:
+                    value = "".join(
+                        label.xpath("./following-sibling::text()").getall()
+                    )
+                fields[field] = value
+        return fields
+
+    @staticmethod
+    def _extract_person_nickname(response: Response, person_index: int) -> str:
+        """Return raw nickname text; empty element/missing title becomes empty."""
+
+        base = "/html/body/section/div/div/div"
+        titles = response.xpath(
+            f"{base}[1]/div[{person_index}]/div/p["
+            "contains(concat(' ', normalize-space(@class), ' '), "
+            "' b-fight-details__person-title ')]"
+        )
+        if not titles:
+            titles = response.xpath(f"{base}[1]/div[{person_index}]/div/p")
+        if not titles:
+            return ""
+        return titles[0].xpath("string(.)").get() or ""
 
     def parse_fight_general_data(self, response: Response, fight_data_item):
         """Parses general fight data like names, bout type, time format, referee, etc."""
@@ -440,36 +537,37 @@ class StatsSpider(scrapy.Spider):
         fight_data_item["blue_fighter_name"] = response.xpath(
             f"{general_fight_base_path}[1]/div[2]/div/h3/a/text()"
         ).get()
-        fight_data_item["red_fighter_nickname"] = response.xpath(
-            f"{general_fight_base_path}[1]/div[1]/div/p/text()"
-        ).get()
-        fight_data_item["blue_fighter_nickname"] = response.xpath(
-            f"{general_fight_base_path}[1]/div[2]/div/p/text()"
-        ).get()
+        fight_data_item["red_fighter_nickname"] = self._extract_person_nickname(
+            response, 1
+        )
+        fight_data_item["blue_fighter_nickname"] = self._extract_person_nickname(
+            response, 2
+        )
         fight_data_item["red_fighter_result"] = response.xpath(
             f"{general_fight_base_path}[1]/div[1]/i/text()"
         ).get()
         fight_data_item["blue_fighter_result"] = response.xpath(
             f"{general_fight_base_path}[1]/div[2]/i/text()"
         ).get()
-        fight_data_item["method"] = response.xpath(
-            f"{general_fight_base_path}[2]/div[2]/p[1]/i[1]/i[2]/text()"
-        ).get()
-        fight_data_item["round"] = response.xpath(
-            f"{general_fight_base_path}[2]/div[2]/p[1]/i[2]/text()[2]"
-        ).get()
-        fight_data_item["time"] = response.xpath(
-            f"{general_fight_base_path}[2]/div[2]/p[1]/i[3]/text()[2]"
-        ).get()
-        fight_data_item["time_format"] = response.xpath(
-            f"{general_fight_base_path}[2]/div[2]/p[1]/i[4]/text()[2]"
-        ).get()
-        fight_data_item["referee"] = response.xpath(
-            f"{general_fight_base_path}[2]/div[2]/p[1]/i[5]/span/text()"
-        ).get()
-        fight_data_item["details"] = response.xpath(
-            "//p[@class='b-fight-details__text'][2]//text()[normalize-space() and not (contains(., 'Details:'))]"
-        ).getall()
+        labeled_fields = self._extract_labeled_fight_fields(response)
+        fallback_xpaths = {
+            "method": f"{general_fight_base_path}[2]/div[2]/p[1]/i[1]/i[2]/text()",
+            "round": f"{general_fight_base_path}[2]/div[2]/p[1]/i[2]/text()[2]",
+            "time": f"{general_fight_base_path}[2]/div[2]/p[1]/i[3]/text()[2]",
+            "time_format": f"{general_fight_base_path}[2]/div[2]/p[1]/i[4]/text()[2]",
+            "referee": f"{general_fight_base_path}[2]/div[2]/p[1]/i[5]/span/text()",
+        }
+        for field, fallback_xpath in fallback_xpaths.items():
+            if field in labeled_fields:
+                fight_data_item[field] = labeled_fields[field]
+            else:
+                fight_data_item[field] = response.xpath(fallback_xpath).get()
+        if "details" in labeled_fields:
+            fight_data_item["details"] = labeled_fields["details"]
+        else:
+            fight_data_item["details"] = response.xpath(
+                "//p[@class='b-fight-details__text'][2]//text()[normalize-space() and not (contains(., 'Details:'))]"
+            ).getall()
         fight_data_item["bout_type"] = response.xpath(
             f"{general_fight_base_path}[2]/div[1]/i/text()"
         ).getall()[-1]
