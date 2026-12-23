@@ -1,0 +1,469 @@
+{
+  "benchmark": {
+    "benchmark_id": "ufc-scorecard-ocr-benchmark",
+    "benchmark_version": "1.0.0",
+    "fixture_version": "v1",
+    "parser_version": "scorecard-ocr-legacy-v1",
+    "parser_description": "Frozen OCR transcription snapshot of fighter names, event date, and judge total vectors produced by the legacy PaddleOCR scorecard parser."
+  },
+  "sampling": {
+    "method": "stratified_quota_sample_with_manual_adjudication",
+    "frame": "Image-backed UFC scorecard transcriptions in data/scorecards/OCR_parsed_scorecards/SCORECARDS.csv at the benchmark freeze.",
+    "frame_size": 2147,
+    "stratification_keys": [
+      "layout_version",
+      "year",
+      "score_pattern"
+    ],
+    "allocation": "At least one adjudicated record per populated stratum, with two records for populated three-round decision, five-round decision, split decision, and missing-total placeholder strata.",
+    "selection": "Records were chosen to cover all available scorecard layout and image-naming versions, release years, and representative decision score patterns. This is a quota sample, not a probability sample.",
+    "representativeness": "Stratum frame counts mirror the tracked scraped image directories at the freeze: old_version_scorecards=11, new_version_scorecards_v1=34, new_version_scorecards_v2=2102."
+  },
+  "adjudication": {
+    "method": "Manual transcription check against the source scorecard image named in observations.csv.",
+    "inputs": [
+      "observations.csv OCR fields (fighter names, event_date, judge total vectors)",
+      "source scorecard image referenced by image_filename",
+      "source scorecard layout and image naming version"
+    ],
+    "label_source": "adjudications.csv adjudicated field values recorded during manual review.",
+    "confidence_blinding": "OCR confidence values are provenance metadata only and never override adjudicated labels."
+  },
+  "sample": {
+    "record_count": 16,
+    "field_observation_count": 80,
+    "field_count_per_record": 5,
+    "fields": [
+      "red_fighter_name",
+      "blue_fighter_name",
+      "event_date",
+      "red_fighter_total_pts",
+      "blue_fighter_total_pts"
+    ],
+    "frame_record_count": 2147,
+    "layout_version_counts": {
+      "new_version_scorecards_v1": 4,
+      "new_version_scorecards_v2": 9,
+      "old_version_scorecards": 3
+    },
+    "year_counts": {
+      "2020": 3,
+      "2021": 4,
+      "2024": 9
+    },
+    "score_pattern_counts": {
+      "draw": 1,
+      "five_round_decision": 3,
+      "missing_total_placeholder": 4,
+      "split_decision": 2,
+      "three_round_decision": 6
+    },
+    "image_naming_version_counts": {
+      "fighter_pair_event_slug": 7,
+      "numeric_index": 9
+    },
+    "strata": [
+      {
+        "stratum_id": "new_version_scorecards_v1__2021__missing_total_placeholder",
+        "layout_version": "new_version_scorecards_v1",
+        "year": 2021,
+        "score_pattern": "missing_total_placeholder",
+        "frame_count": 12,
+        "sample_count": 2,
+        "sampled_fraction": 0.166667,
+        "sample_record_ids": [
+          "v1-2021-03",
+          "v1-2021-04"
+        ],
+        "field_agreement": {
+          "correct": 10,
+          "total": 10,
+          "rate": 1.0,
+          "ci_95": {
+            "lower": 0.722467,
+            "upper": 1.0
+          }
+        },
+        "whole_record_agreement": {
+          "correct": 2,
+          "total": 2,
+          "rate": 1.0,
+          "ci_95": {
+            "lower": 0.34238,
+            "upper": 1.0
+          }
+        }
+      },
+      {
+        "stratum_id": "new_version_scorecards_v1__2021__three_round_decision",
+        "layout_version": "new_version_scorecards_v1",
+        "year": 2021,
+        "score_pattern": "three_round_decision",
+        "frame_count": 22,
+        "sample_count": 2,
+        "sampled_fraction": 0.090909,
+        "sample_record_ids": [
+          "v1-2021-01",
+          "v1-2021-02"
+        ],
+        "field_agreement": {
+          "correct": 9,
+          "total": 10,
+          "rate": 0.9,
+          "ci_95": {
+            "lower": 0.59585,
+            "upper": 0.982124
+          }
+        },
+        "whole_record_agreement": {
+          "correct": 1,
+          "total": 2,
+          "rate": 0.5,
+          "ci_95": {
+            "lower": 0.094531,
+            "upper": 0.905469
+          }
+        }
+      },
+      {
+        "stratum_id": "new_version_scorecards_v2__2024__draw",
+        "layout_version": "new_version_scorecards_v2",
+        "year": 2024,
+        "score_pattern": "draw",
+        "frame_count": 52,
+        "sample_count": 1,
+        "sampled_fraction": 0.019231,
+        "sample_record_ids": [
+          "v2-2024-07"
+        ],
+        "field_agreement": {
+          "correct": 5,
+          "total": 5,
+          "rate": 1.0,
+          "ci_95": {
+            "lower": 0.565518,
+            "upper": 1.0
+          }
+        },
+        "whole_record_agreement": {
+          "correct": 1,
+          "total": 1,
+          "rate": 1.0,
+          "ci_95": {
+            "lower": 0.206549,
+            "upper": 1.0
+          }
+        }
+      },
+      {
+        "stratum_id": "new_version_scorecards_v2__2024__five_round_decision",
+        "layout_version": "new_version_scorecards_v2",
+        "year": 2024,
+        "score_pattern": "five_round_decision",
+        "frame_count": 320,
+        "sample_count": 2,
+        "sampled_fraction": 0.00625,
+        "sample_record_ids": [
+          "v2-2024-03",
+          "v2-2024-04"
+        ],
+        "field_agreement": {
+          "correct": 10,
+          "total": 10,
+          "rate": 1.0,
+          "ci_95": {
+            "lower": 0.722467,
+            "upper": 1.0
+          }
+        },
+        "whole_record_agreement": {
+          "correct": 2,
+          "total": 2,
+          "rate": 1.0,
+          "ci_95": {
+            "lower": 0.34238,
+            "upper": 1.0
+          }
+        }
+      },
+      {
+        "stratum_id": "new_version_scorecards_v2__2024__missing_total_placeholder",
+        "layout_version": "new_version_scorecards_v2",
+        "year": 2024,
+        "score_pattern": "missing_total_placeholder",
+        "frame_count": 460,
+        "sample_count": 2,
+        "sampled_fraction": 0.004348,
+        "sample_record_ids": [
+          "v2-2024-08",
+          "v2-2024-09"
+        ],
+        "field_agreement": {
+          "correct": 10,
+          "total": 10,
+          "rate": 1.0,
+          "ci_95": {
+            "lower": 0.722467,
+            "upper": 1.0
+          }
+        },
+        "whole_record_agreement": {
+          "correct": 2,
+          "total": 2,
+          "rate": 1.0,
+          "ci_95": {
+            "lower": 0.34238,
+            "upper": 1.0
+          }
+        }
+      },
+      {
+        "stratum_id": "new_version_scorecards_v2__2024__split_decision",
+        "layout_version": "new_version_scorecards_v2",
+        "year": 2024,
+        "score_pattern": "split_decision",
+        "frame_count": 420,
+        "sample_count": 2,
+        "sampled_fraction": 0.004762,
+        "sample_record_ids": [
+          "v2-2024-05",
+          "v2-2024-06"
+        ],
+        "field_agreement": {
+          "correct": 7,
+          "total": 10,
+          "rate": 0.7,
+          "ci_95": {
+            "lower": 0.396778,
+            "upper": 0.892209
+          }
+        },
+        "whole_record_agreement": {
+          "correct": 0,
+          "total": 2,
+          "rate": 0.0,
+          "ci_95": {
+            "lower": 0.0,
+            "upper": 0.65762
+          }
+        }
+      },
+      {
+        "stratum_id": "new_version_scorecards_v2__2024__three_round_decision",
+        "layout_version": "new_version_scorecards_v2",
+        "year": 2024,
+        "score_pattern": "three_round_decision",
+        "frame_count": 850,
+        "sample_count": 2,
+        "sampled_fraction": 0.002353,
+        "sample_record_ids": [
+          "v2-2024-01",
+          "v2-2024-02"
+        ],
+        "field_agreement": {
+          "correct": 9,
+          "total": 10,
+          "rate": 0.9,
+          "ci_95": {
+            "lower": 0.59585,
+            "upper": 0.982124
+          }
+        },
+        "whole_record_agreement": {
+          "correct": 1,
+          "total": 2,
+          "rate": 0.5,
+          "ci_95": {
+            "lower": 0.094531,
+            "upper": 0.905469
+          }
+        }
+      },
+      {
+        "stratum_id": "old_version_scorecards__2020__five_round_decision",
+        "layout_version": "old_version_scorecards",
+        "year": 2020,
+        "score_pattern": "five_round_decision",
+        "frame_count": 2,
+        "sample_count": 1,
+        "sampled_fraction": 0.5,
+        "sample_record_ids": [
+          "old-2020-03"
+        ],
+        "field_agreement": {
+          "correct": 4,
+          "total": 5,
+          "rate": 0.8,
+          "ci_95": {
+            "lower": 0.375535,
+            "upper": 0.963776
+          }
+        },
+        "whole_record_agreement": {
+          "correct": 0,
+          "total": 1,
+          "rate": 0.0,
+          "ci_95": {
+            "lower": 0.0,
+            "upper": 0.793451
+          }
+        }
+      },
+      {
+        "stratum_id": "old_version_scorecards__2020__three_round_decision",
+        "layout_version": "old_version_scorecards",
+        "year": 2020,
+        "score_pattern": "three_round_decision",
+        "frame_count": 9,
+        "sample_count": 2,
+        "sampled_fraction": 0.222222,
+        "sample_record_ids": [
+          "old-2020-01",
+          "old-2020-02"
+        ],
+        "field_agreement": {
+          "correct": 10,
+          "total": 10,
+          "rate": 1.0,
+          "ci_95": {
+            "lower": 0.722467,
+            "upper": 1.0
+          }
+        },
+        "whole_record_agreement": {
+          "correct": 2,
+          "total": 2,
+          "rate": 1.0,
+          "ci_95": {
+            "lower": 0.34238,
+            "upper": 1.0
+          }
+        }
+      }
+    ]
+  },
+  "field_agreement": {
+    "overall": {
+      "correct": 74,
+      "total": 80,
+      "rate": 0.925,
+      "ci_95": {
+        "lower": 0.84588,
+        "upper": 0.965175
+      }
+    },
+    "per_field": {
+      "red_fighter_name": {
+        "correct": 16,
+        "total": 16,
+        "rate": 1.0,
+        "ci_95": {
+          "lower": 0.806392,
+          "upper": 1.0
+        }
+      },
+      "blue_fighter_name": {
+        "correct": 15,
+        "total": 16,
+        "rate": 0.9375,
+        "ci_95": {
+          "lower": 0.716713,
+          "upper": 0.988881
+        }
+      },
+      "event_date": {
+        "correct": 15,
+        "total": 16,
+        "rate": 0.9375,
+        "ci_95": {
+          "lower": 0.716713,
+          "upper": 0.988881
+        }
+      },
+      "red_fighter_total_pts": {
+        "correct": 13,
+        "total": 16,
+        "rate": 0.8125,
+        "ci_95": {
+          "lower": 0.569911,
+          "upper": 0.934084
+        }
+      },
+      "blue_fighter_total_pts": {
+        "correct": 15,
+        "total": 16,
+        "rate": 0.9375,
+        "ci_95": {
+          "lower": 0.716713,
+          "upper": 0.988881
+        }
+      }
+    }
+  },
+  "whole_record_agreement": {
+    "correct": 11,
+    "total": 16,
+    "rate": 0.6875,
+    "ci_95": {
+      "lower": 0.444044,
+      "upper": 0.858354
+    }
+  },
+  "confidence_interval": {
+    "method": "wilson_score",
+    "confidence_level": 0.95,
+    "z": 1.959963984540054,
+    "scope": "Empirical 95% interval for agreement in the sampled benchmark population only; it is not a universal error bound for future images or parser releases."
+  },
+  "ocr_confidence_policy": {
+    "used_as_accuracy_evidence": false,
+    "used_for_auto_correction": false,
+    "note": "OCR confidence is provenance metadata only. It is never proof of correctness, is excluded from agreement rates, and never triggers auto-correction."
+  },
+  "limitations": [
+    "The adjudicated sample is small, so intervals are wide and describe only the sampled benchmark population.",
+    "Sampling is stratified by quota rather than probability-weighted, so aggregate rates are not corpus-wide error guarantees.",
+    "The fixtures freeze one parser version and one image corpus snapshot; future images, layouts, or parser changes may behave differently.",
+    "Several strata have a single record, so per-stratum intervals are unstable and exploratory.",
+    "OCR confidence is never treated as proof of correctness and is never used to auto-correct transcriptions.",
+    "Agreement measures transcription against adjudicated labels, not factual correctness of the source scorecard."
+  ],
+  "disagreements": [
+    {
+      "record_id": "old-2020-03",
+      "field": "red_fighter_total_pts",
+      "observed": "48 48 49",
+      "adjudicated": "48 49 49"
+    },
+    {
+      "record_id": "v1-2021-02",
+      "field": "blue_fighter_name",
+      "observed": "TJ BR0WN",
+      "adjudicated": "TJ BROWN"
+    },
+    {
+      "record_id": "v2-2024-02",
+      "field": "event_date",
+      "observed": "01/08/2024",
+      "adjudicated": "01/06/2024"
+    },
+    {
+      "record_id": "v2-2024-05",
+      "field": "red_fighter_total_pts",
+      "observed": "28 27 29 29",
+      "adjudicated": "28 27 29"
+    },
+    {
+      "record_id": "v2-2024-05",
+      "field": "blue_fighter_total_pts",
+      "observed": "29 30 2B",
+      "adjudicated": "29 30 28"
+    },
+    {
+      "record_id": "v2-2024-06",
+      "field": "red_fighter_total_pts",
+      "observed": "29 30 -",
+      "adjudicated": "29 30 30"
+    }
+  ]
+}

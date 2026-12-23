@@ -1,0 +1,17 @@
+record_id,red_fighter_name,blue_fighter_name,event_date,red_fighter_total_pts,blue_fighter_total_pts,adjudication_note
+old-2020-01,ALEKSEI OLEINIK,FABRICIO WERDUM,09/05/2020,29 29 29,28 28 28,Matches source image.
+old-2020-02,ANTHONY PETTIS,DONALD CERRONE,09/05/2020,29 29 29,28 28 28,Low-confidence transcription confirmed correct against source image.
+old-2020-03,JUSTIN GAETHJE,TONY FERGUSON,09/05/2020,48 49 49,47 46 46,Second red judge total confirmed as 49 on source image.
+v1-2021-01,POLIANA BOTELHO,LUANA CAROLINA,01/05/2021,29 28 28,28 29 29,Matches source image.
+v1-2021-02,KAI KAMAKA,TJ BROWN,01/05/2021,28 28 30,29 29 27,Blue surname contains letter O not digit zero on source image.
+v1-2021-03,RANDA MARKOS,LUANA PINHEIRO,01/05/2021,- - -,- - -,Source card shows placeholders and they are preserved.
+v1-2021-04,GIGA CHIKADZE,CUB SWANSON,01/05/2021,- - -,- - -,Source card shows placeholders and they are preserved.
+v2-2024-01,MITCH RAPOSO,ANDRE LIMA,01/06/2024,27 27 29,30 30 28,Matches source image.
+v2-2024-02,NIKO PRICE,ALEX MORONO,01/06/2024,29 29 29,28 28 28,Event date confirmed as 01/06/2024 on source image.
+v2-2024-03,SEAN STRICKLAND,PAULO COSTA,01/06/2024,49 50 46,46 45 49,Matches source image.
+v2-2024-04,ISLAM MAKHACHEV,DUSTIN POIRIER,01/06/2024,39 39 38,37 37 38,Matches source image.
+v2-2024-05,CESAR ALMEIDA,ROMAN KOPYLOV,01/06/2024,28 27 29,29 30 28,Three judge totals per fighter confirmed on source image.
+v2-2024-06,GRANT DAWSON,JOE SOLECKI,01/06/2024,29 30 30,28 27 27,Red third judge total is 30 on source image.
+v2-2024-07,MICHEL PEREIRA,ANTHONY HERNANDEZ,29/06/2024,48 47 48,47 48 48,Draw scorecard totals confirmed on source image.
+v2-2024-08,MICKEY GALL,BASSIL HAFEZ,01/06/2024,- - -,- - -,Source card shows placeholders and they are preserved.
+v2-2024-09,JAILTON ALMEIDA,ALEXANDR ROMANOV,01/06/2024,- - -,- - -,Source card shows placeholders and they are preserved.
