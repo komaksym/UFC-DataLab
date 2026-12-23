@@ -165,19 +165,155 @@ LEGACY_PROCESSED_COLUMN_ORDER = [
 ]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class DatasetPaths:
-    """Default repository paths for tracked dataset artifacts."""
+    """Default repository paths for tracked dataset artifacts.
 
-    project_root: Path = Path(__file__).resolve().parents[2]
-    raw_stats: Path = project_root / "data/stats/stats_raw.csv"
-    processed_stats: Path = project_root / "data/stats/stats_processed.csv"
-    processed_all_bouts: Path = project_root / "data/stats/stats_processed_all_bouts.csv"
-    fighter_details: Path = project_root / "data/external_data/raw_fighter_details.csv"
-    scorecards: Path = project_root / "data/scorecards/OCR_parsed_scorecards/scorecards.csv"
-    merged_stats_scorecards: Path = (
-        project_root / "data/merged_stats_n_scorecards/merged_stats_n_scorecards.csv"
-    )
+    Paths derive from ``project_root`` so fixture workspaces work without
+    mutating module-level constants.  The scorecard input accepts both the
+    tracked ``SCORECARDS.csv`` casing and a lowercase ``scorecards.csv``
+    fallback for case-sensitive filesystems.
+    """
+
+    _project_root: Path
+    _raw_stats: Path | None = None
+    _processed_stats: Path | None = None
+    _processed_all_bouts: Path | None = None
+    _fighter_details: Path | None = None
+    _scorecards: Path | None = None
+    _merged_stats_scorecards: Path | None = None
+    _raw_rounds: Path | None = None
+    _processed_rounds: Path | None = None
+    _quality_dir: Path | None = None
+    _benchmark_dir: Path | None = None
+
+    def __init__(
+        self,
+        project_root: Path | None = None,
+        *,
+        raw_stats: Path | None = None,
+        processed_stats: Path | None = None,
+        processed_all_bouts: Path | None = None,
+        fighter_details: Path | None = None,
+        scorecards: Path | None = None,
+        merged_stats_scorecards: Path | None = None,
+        raw_rounds: Path | None = None,
+        processed_rounds: Path | None = None,
+        quality_dir: Path | None = None,
+        benchmark_dir: Path | None = None,
+    ) -> None:
+        root = (
+            Path(project_root)
+            if project_root is not None
+            else Path(__file__).resolve().parents[2]
+        )
+        object.__setattr__(self, "_project_root", root)
+        object.__setattr__(self, "_raw_stats", raw_stats)
+        object.__setattr__(self, "_processed_stats", processed_stats)
+        object.__setattr__(self, "_processed_all_bouts", processed_all_bouts)
+        object.__setattr__(self, "_fighter_details", fighter_details)
+        object.__setattr__(self, "_scorecards", scorecards)
+        object.__setattr__(
+            self, "_merged_stats_scorecards", merged_stats_scorecards
+        )
+        object.__setattr__(self, "_raw_rounds", raw_rounds)
+        object.__setattr__(self, "_processed_rounds", processed_rounds)
+        object.__setattr__(self, "_quality_dir", quality_dir)
+        object.__setattr__(self, "_benchmark_dir", benchmark_dir)
+
+    @property
+    def project_root(self) -> Path:
+        return self._project_root
+
+    @property
+    def raw_stats(self) -> Path:
+        return self._raw_stats or self._project_root / "data/stats/stats_raw.csv"
+
+    @property
+    def processed_stats(self) -> Path:
+        return (
+            self._processed_stats
+            or self._project_root / "data/stats/stats_processed.csv"
+        )
+
+    @property
+    def processed_all_bouts(self) -> Path:
+        return (
+            self._processed_all_bouts
+            or self._project_root / "data/stats/stats_processed_all_bouts.csv"
+        )
+
+    @property
+    def fighter_details(self) -> Path:
+        return (
+            self._fighter_details
+            or self._project_root / "data/external_data/raw_fighter_details.csv"
+        )
+
+    @property
+    def scorecards(self) -> Path:
+        if self._scorecards is not None:
+            return Path(self._scorecards)
+        directory = self._project_root / "data/scorecards/OCR_parsed_scorecards"
+        uppercase = directory / "SCORECARDS.csv"
+        lowercase = directory / "scorecards.csv"
+        if uppercase.exists() or not lowercase.exists():
+            return uppercase
+        return lowercase
+
+    @property
+    def merged_stats_scorecards(self) -> Path:
+        return (
+            self._merged_stats_scorecards
+            or self._project_root
+            / "data/merged_stats_n_scorecards/merged_stats_n_scorecards.csv"
+        )
+
+    @property
+    def raw_rounds(self) -> Path:
+        return self._raw_rounds or self._project_root / "data/stats/stats_rounds_raw.csv"
+
+    @property
+    def processed_rounds(self) -> Path:
+        return (
+            self._processed_rounds
+            or self._project_root / "data/stats/stats_per_round.csv"
+        )
+
+    @property
+    def quality_dir(self) -> Path:
+        return self._quality_dir or self._project_root / "data/quality"
+
+    @property
+    def quarantine(self) -> Path:
+        return self.quality_dir / "quarantine.csv"
+
+    @property
+    def quality_summary(self) -> Path:
+        return self.quality_dir / "quality_summary.json"
+
+    @property
+    def raw_fight_totals_snapshot(self) -> Path:
+        return self.quality_dir / "raw_fight_totals.csv"
+
+    @property
+    def raw_rounds_snapshot(self) -> Path:
+        return self.quality_dir / "raw_rounds.csv"
+
+    @property
+    def raw_scorecards_snapshot(self) -> Path:
+        return self.quality_dir / "raw_scorecards.csv"
+
+    @property
+    def benchmark_dir(self) -> Path:
+        return (
+            self._benchmark_dir
+            or self._project_root / "data/scorecards/benchmark/v1"
+        )
+
+    @property
+    def benchmark_report(self) -> Path:
+        return self.benchmark_dir / "report.json"
 
 
 def normalize_event_date_value(value: object) -> object:
@@ -759,6 +895,38 @@ def _prepare_fights_for_validation(
     return stats
 
 
+def prepare_fights_for_validation(
+    fights_stats: pd.DataFrame,
+    *,
+    allow_legacy_fallback: bool = True,
+) -> pd.DataFrame:
+    """Public seam for normalizing raw fight rows before validation."""
+
+    return _prepare_fights_for_validation(
+        fights_stats, allow_legacy_fallback=allow_legacy_fallback
+    )
+
+
+def build_processed_all_bouts_from_trusted(
+    trusted_fights: pd.DataFrame,
+    athlete_stats: pd.DataFrame,
+) -> pd.DataFrame:
+    """Transform already-validated trusted fight totals into the all-bouts view.
+
+    Validation and reconciliation stay upstream.  This function only applies
+    the documented projection, athlete enrichment, placeholder semantics,
+    numeric standardization, and derived winner column.
+    """
+
+    stats = prepare_fights_stats(trusted_fights)
+    stats = merge_athlete_stats(stats, athlete_stats)
+    stats = replace_placeholders(stats)
+    stats = standardize_numeric_columns(stats)
+    stats = add_winner_column(stats)
+    stats = _append_contract_columns(stats, list(OUTPUT_IDENTITY_COLUMN_ORDER))
+    return stats
+
+
 def build_processed_all_bouts_with_quality(
     fights_stats: pd.DataFrame,
     athlete_stats: pd.DataFrame,
@@ -776,12 +944,7 @@ def build_processed_all_bouts_with_quality(
     )
     trusted = annotated.loc[~quarantined_mask].copy()
 
-    stats = prepare_fights_stats(trusted)
-    stats = merge_athlete_stats(stats, athlete_stats)
-    stats = replace_placeholders(stats)
-    stats = standardize_numeric_columns(stats)
-    stats = add_winner_column(stats)
-    stats = _append_contract_columns(stats, list(OUTPUT_IDENTITY_COLUMN_ORDER))
+    stats = build_processed_all_bouts_from_trusted(trusted, athlete_stats)
     return stats, quarantined
 
 
@@ -921,20 +1084,17 @@ def load_csv(path: Path, sep: str = ";") -> pd.DataFrame:
     return pd.read_csv(path, sep=sep)
 
 
-def write_dataset_outputs(paths: DatasetPaths = DatasetPaths()) -> None:
-    """Rebuild processed stats and merged scorecards outputs from tracked inputs."""
+def write_dataset_outputs(paths: DatasetPaths | None = None) -> None:
+    """Rebuild the tracked dataset release from tracked inputs.
 
-    raw_stats = load_csv(paths.raw_stats, sep=";")
-    athlete_stats = load_csv(paths.fighter_details, sep=",")
-    scorecards = load_csv(paths.scorecards, sep=";")
+    The release pipeline owns validation, reconciliation, scorecard attachment,
+    quarantine, quality summary, and OCR benchmark artifacts.  This wrapper is
+    kept for existing script callers and delegates to that single entry point.
+    """
 
-    processed_all_bouts = build_processed_all_bouts(raw_stats, athlete_stats)
-    processed_decisive = build_processed_decisive_only(processed_all_bouts)
-    merged_stats_scorecards = build_merged_stats_scorecards(raw_stats, scorecards)
+    from .release_pipeline import regenerate_release
 
-    processed_all_bouts.to_csv(paths.processed_all_bouts, sep=";", index=False)
-    processed_decisive.to_csv(paths.processed_stats, sep=";", index=False)
-    merged_stats_scorecards.to_csv(paths.merged_stats_scorecards, index=False)
+    regenerate_release(paths or DatasetPaths())
 
 
 if __name__ == "__main__":
