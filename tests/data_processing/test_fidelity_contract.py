@@ -69,9 +69,14 @@ def test_issue_14_matrix_check_codes_have_exact_severities() -> None:
     assert check_severity(CheckCode.ROUND_SEQUENCE_COMPLETE) == Severity.HARD
     assert check_severity(CheckCode.ROUND_KEY_UNIQUE) == Severity.HARD
     assert check_severity(CheckCode.ROUND_TOTAL_RECONCILIATION) == Severity.HARD
+    assert check_severity(CheckCode.METHOD_OUTCOME_CONSISTENT) == Severity.WARNING
     assert check_severity("FIGHT_ID_REQUIRED") == Severity.HARD
     assert check_severity("IDENTITY_LEGACY_FALLBACK") == Severity.WARNING
     assert check_severity("SCHEDULED_ROUNDS_AVAILABLE") == Severity.WARNING
+    assert check_severity("ROUND_RECONCILIATION_STATUS_VALID") == Severity.HARD
+    assert check_severity("ROUND_SET_INCOMPLETE") == Severity.WARNING
+    assert check_severity("ROUND_SET_INVALID") == Severity.WARNING
+    assert check_severity("ROUND_RECONCILIATION_NOT_CHECKED") == Severity.WARNING
     assert set(CHECK_DEFINITIONS) == set(CheckCode)
 
 
@@ -98,8 +103,32 @@ def test_record_state_aggregation_follows_normative_rules() -> None:
         == RecordState.WARNING
     )
     assert (
+        aggregate_record_state(
+            [
+                check_pass(CheckCode.FIGHT_ID_REQUIRED),
+                check_not_checked(
+                    CheckCode.ROUND_SEQUENCE_COMPLETE,
+                    reason=NotCheckedReason.NOT_APPLICABLE,
+                ),
+            ]
+        )
+        == RecordState.VALID
+    )
+    assert (
         aggregate_record_state([check_fail(CheckCode.ROUND_TOTAL_RECONCILIATION)])
         == RecordState.QUARANTINED
+    )
+    assert (
+        aggregate_record_state(
+            [
+                check_not_checked(
+                    CheckCode.SCHEDULED_ROUNDS_AVAILABLE,
+                    reason=NotCheckedReason.NOT_APPLICABLE,
+                ),
+                check_pass(CheckCode.FIGHT_ID_REQUIRED),
+            ]
+        )
+        == RecordState.VALID
     )
     assert combine_record_state(RecordState.WARNING, RecordState.VALID) == RecordState.WARNING
     assert combine_record_state(RecordState.WARNING, RecordState.QUARANTINED) == RecordState.QUARANTINED

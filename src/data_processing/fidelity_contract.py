@@ -101,24 +101,33 @@ class CheckCode(str, Enum):
     FIGHT_ID_REQUIRED = "FIGHT_ID_REQUIRED"
     FIGHT_ID_CONFLICT = "FIGHT_ID_CONFLICT"
     LEGACY_KEY_CONFLICT = "LEGACY_KEY_CONFLICT"
+    IDENTITY_STATUS_VALID = "IDENTITY_STATUS_VALID"
     IDENTITY_LEGACY_FALLBACK = "IDENTITY_LEGACY_FALLBACK"
     EVENT_ID_REQUIRED = "EVENT_ID_REQUIRED"
     RED_FIGHTER_ID_REQUIRED = "RED_FIGHTER_ID_REQUIRED"
     BLUE_FIGHTER_ID_REQUIRED = "BLUE_FIGHTER_ID_REQUIRED"
     FIGHTER_IDS_DISTINCT = "FIGHTER_IDS_DISTINCT"
+    FIGHTER_NAMES_REQUIRED = "FIGHTER_NAMES_REQUIRED"
+    EVENT_DATE_REQUIRED = "EVENT_DATE_REQUIRED"
+    LEGACY_FALLBACK_KEY_REQUIRED = "LEGACY_FALLBACK_KEY_REQUIRED"
     REQUIRED_FIELD_PRESENT = "REQUIRED_FIELD_PRESENT"
 
     # Result markers and canonical outcome.
     RESULT_MARKER_SUPPORTED = "RESULT_MARKER_SUPPORTED"
     FIGHT_OUTCOME_SUPPORTED = "FIGHT_OUTCOME_SUPPORTED"
     FIGHT_OUTCOME_CONSISTENT = "FIGHT_OUTCOME_CONSISTENT"
+    METHOD_PRESENT = "METHOD_PRESENT"
 
     # Domain numeric invariants.
     RATIO_SYNTAX_VALID = "RATIO_SYNTAX_VALID"
+    COUNT_INTEGER_VALID = "COUNT_INTEGER_VALID"
     VALUE_NON_NEGATIVE = "VALUE_NON_NEGATIVE"
     LANDED_LE_ATTEMPTED = "LANDED_LE_ATTEMPTED"
     PERCENTAGE_IN_RANGE = "PERCENTAGE_IN_RANGE"
+    PERCENTAGE_PARSEABLE = "PERCENTAGE_PARSEABLE"
     PERCENTAGE_MATCHES_COUNTS = "PERCENTAGE_MATCHES_COUNTS"
+    ZERO_DENOMINATOR_PERCENTAGE = "ZERO_DENOMINATOR_PERCENTAGE"
+    FIGHT_TOTAL_METRIC_PRESENT = "FIGHT_TOTAL_METRIC_PRESENT"
     SIG_STR_TARGET_RECONCILIATION = "SIG_STR_TARGET_RECONCILIATION"
     SIG_STR_POSITION_RECONCILIATION = "SIG_STR_POSITION_RECONCILIATION"
 
@@ -129,11 +138,20 @@ class CheckCode(str, Enum):
     ROUND_SEQUENCE_COMPLETE = "ROUND_SEQUENCE_COMPLETE"
     ROUND_KEY_UNIQUE = "ROUND_KEY_UNIQUE"
     ROUND_TOTAL_RECONCILIATION = "ROUND_TOTAL_RECONCILIATION"
+    ROUND_RECONCILIATION_STATUS_VALID = "ROUND_RECONCILIATION_STATUS_VALID"
+    ROUND_SET_INCOMPLETE = "ROUND_SET_INCOMPLETE"
+    ROUND_SET_INVALID = "ROUND_SET_INVALID"
+    ROUND_RECONCILIATION_NOT_CHECKED = "ROUND_RECONCILIATION_NOT_CHECKED"
+    FINISH_ROUND_PRESENT = "FINISH_ROUND_PRESENT"
     FINISH_ROUND_VALID = "FINISH_ROUND_VALID"
     SCHEDULED_ROUNDS_AVAILABLE = "SCHEDULED_ROUNDS_AVAILABLE"
     ROUND_WITHIN_SCHEDULE = "ROUND_WITHIN_SCHEDULE"
+    ELAPSED_TIME_PRESENT = "ELAPSED_TIME_PRESENT"
     ELAPSED_TIME_VALID = "ELAPSED_TIME_VALID"
+    ELAPSED_TIME_WITHIN_ROUND = "ELAPSED_TIME_WITHIN_ROUND"
+    DECISION_FINISH_ROUND = "DECISION_FINISH_ROUND"
     CONTROL_TIME_VALID = "CONTROL_TIME_VALID"
+    CONTROL_TIME_WITHIN_DURATION = "CONTROL_TIME_WITHIN_DURATION"
     METHOD_OUTCOME_CONSISTENT = "METHOD_OUTCOME_CONSISTENT"
 
     # Scorecard OCR and match quality.
@@ -178,6 +196,11 @@ CHECK_DEFINITIONS: dict[CheckCode, CheckDefinition] = dict(
             "Conflicting observations share one legacy fallback identity key.",
         ),
         _check_def(
+            CheckCode.IDENTITY_STATUS_VALID,
+            Severity.HARD,
+            "Declared identity status must agree with the stable fight identifier.",
+        ),
+        _check_def(
             CheckCode.IDENTITY_LEGACY_FALLBACK,
             Severity.WARNING,
             "A pre-ID historical row relies on the documented legacy fallback key.",
@@ -197,6 +220,21 @@ CHECK_DEFINITIONS: dict[CheckCode, CheckDefinition] = dict(
             CheckCode.FIGHTER_IDS_DISTINCT,
             Severity.HARD,
             "Red and blue corner fighter identifiers must differ.",
+        ),
+        _check_def(
+            CheckCode.FIGHTER_NAMES_REQUIRED,
+            Severity.HARD,
+            "Both fighter names must be present.",
+        ),
+        _check_def(
+            CheckCode.EVENT_DATE_REQUIRED,
+            Severity.HARD,
+            "The event date must be present.",
+        ),
+        _check_def(
+            CheckCode.LEGACY_FALLBACK_KEY_REQUIRED,
+            Severity.HARD,
+            "A legacy fallback row must carry all documented fallback key components.",
         ),
         _check_def(
             CheckCode.REQUIRED_FIELD_PRESENT,
@@ -219,9 +257,19 @@ CHECK_DEFINITIONS: dict[CheckCode, CheckDefinition] = dict(
             "Fight outcome must agree with the red and blue result markers.",
         ),
         _check_def(
+            CheckCode.METHOD_PRESENT,
+            Severity.WARNING,
+            "The fight method should be present.",
+        ),
+        _check_def(
             CheckCode.RATIO_SYNTAX_VALID,
             Severity.HARD,
             "Landed-of-attempted ratio text must be parseable.",
+        ),
+        _check_def(
+            CheckCode.COUNT_INTEGER_VALID,
+            Severity.HARD,
+            "Integer count fields must parse as whole numbers.",
         ),
         _check_def(CheckCode.VALUE_NON_NEGATIVE, Severity.HARD, "Counts and percentages cannot be negative."),
         _check_def(
@@ -235,9 +283,24 @@ CHECK_DEFINITIONS: dict[CheckCode, CheckDefinition] = dict(
             "Source percentages must lie in the inclusive 0-100 range.",
         ),
         _check_def(
+            CheckCode.PERCENTAGE_PARSEABLE,
+            Severity.HARD,
+            "Source percentage fields must be parseable numbers.",
+        ),
+        _check_def(
             CheckCode.PERCENTAGE_MATCHES_COUNTS,
             Severity.HARD,
             "A percentage must match floor(100 * landed / attempted) when applicable.",
+        ),
+        _check_def(
+            CheckCode.ZERO_DENOMINATOR_PERCENTAGE,
+            Severity.HARD,
+            "Zero-denominator ratios must preserve a zero or unavailable percentage state.",
+        ),
+        _check_def(
+            CheckCode.FIGHT_TOTAL_METRIC_PRESENT,
+            Severity.WARNING,
+            "One or more fight-total metric fields are unavailable placeholders.",
         ),
         _check_def(
             CheckCode.SIG_STR_TARGET_RECONCILIATION,
@@ -280,6 +343,31 @@ CHECK_DEFINITIONS: dict[CheckCode, CheckDefinition] = dict(
             "Additive round sums must equal fight totals exactly.",
         ),
         _check_def(
+            CheckCode.ROUND_RECONCILIATION_STATUS_VALID,
+            Severity.HARD,
+            "The fight round reconciliation status must be a normative status value.",
+        ),
+        _check_def(
+            CheckCode.ROUND_SET_INCOMPLETE,
+            Severity.WARNING,
+            "The fight reports an incomplete round set but keeps otherwise valid totals with a warning.",
+        ),
+        _check_def(
+            CheckCode.ROUND_SET_INVALID,
+            Severity.WARNING,
+            "The fight reports a locally invalid round set while its totals remain independently usable with a warning.",
+        ),
+        _check_def(
+            CheckCode.ROUND_RECONCILIATION_NOT_CHECKED,
+            Severity.WARNING,
+            "At least one round reconciliation check could not be evaluated.",
+        ),
+        _check_def(
+            CheckCode.FINISH_ROUND_PRESENT,
+            Severity.WARNING,
+            "The source-reported finish round is present.",
+        ),
+        _check_def(
             CheckCode.FINISH_ROUND_VALID,
             Severity.HARD,
             "Finish round must be parseable and within the scheduled bounds.",
@@ -295,9 +383,24 @@ CHECK_DEFINITIONS: dict[CheckCode, CheckDefinition] = dict(
             "Observed rounds must fit within the scheduled round count.",
         ),
         _check_def(
+            CheckCode.ELAPSED_TIME_PRESENT,
+            Severity.WARNING,
+            "The source-reported elapsed time is present.",
+        ),
+        _check_def(
             CheckCode.ELAPSED_TIME_VALID,
             Severity.HARD,
             "Elapsed time must be parseable and consistent with round metadata.",
+        ),
+        _check_def(
+            CheckCode.ELAPSED_TIME_WITHIN_ROUND,
+            Severity.HARD,
+            "Elapsed time cannot exceed the round time limit.",
+        ),
+        _check_def(
+            CheckCode.DECISION_FINISH_ROUND,
+            Severity.WARNING,
+            "A decision normally finishes at the scheduled regulation round.",
         ),
         _check_def(
             CheckCode.CONTROL_TIME_VALID,
@@ -305,9 +408,14 @@ CHECK_DEFINITIONS: dict[CheckCode, CheckDefinition] = dict(
             "Control time must be parseable, non-negative, and internally consistent.",
         ),
         _check_def(
-            CheckCode.METHOD_OUTCOME_CONSISTENT,
+            CheckCode.CONTROL_TIME_WITHIN_DURATION,
             Severity.HARD,
-            "Method and canonical outcome must be a valid combination.",
+            "Control time cannot exceed the elapsed fight duration.",
+        ),
+        _check_def(
+            CheckCode.METHOD_OUTCOME_CONSISTENT,
+            Severity.WARNING,
+            "Method and canonical outcome should be a plausible combination.",
         ),
         _check_def(
             CheckCode.SCORECARD_OCR_STRUCTURE,
@@ -475,13 +583,20 @@ def has_hard_failure(checks: Iterable[CheckRecord]) -> bool:
 
 
 def aggregate_record_state(checks: Iterable[CheckRecord]) -> RecordState:
-    """Derive the normative record state from a set of check outcomes."""
+    """Derive the normative record state from a set of check outcomes.
+
+    ``warning`` requires a non-hard failure or a material ``not_checked``
+    result (one whose reason is not ``not_applicable``).
+    """
 
     checks = list(checks)
     if has_hard_failure(checks):
         return RecordState.QUARANTINED
+    if any(check.result == CheckResult.FAIL.value for check in checks):
+        return RecordState.WARNING
     if any(
-        check.result == CheckResult.FAIL.value or check.result == CheckResult.NOT_CHECKED.value
+        check.result == CheckResult.NOT_CHECKED.value
+        and check.reason != NotCheckedReason.NOT_APPLICABLE.value
         for check in checks
     ):
         return RecordState.WARNING

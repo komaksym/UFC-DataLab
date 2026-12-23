@@ -1,8 +1,14 @@
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
-from src.data_processing.fidelity_contract import deserialize_checks
+from src.data_processing.fidelity_contract import (
+    CHECK_DEFINITIONS,
+    QUALITY_COLUMNS,
+    check_severity,
+    deserialize_checks,
+)
 from src.data_processing.stats_processing import (
     DatasetPaths,
     build_merged_stats_scorecards,
@@ -22,6 +28,7 @@ def load_sample_raw_stats() -> pd.DataFrame:
     raw_stats = pd.read_csv(PROJECT_ROOT / "data/stats/stats_raw.csv", sep=";").head(3).copy()
     raw_stats.loc[0, ["red_fighter_result", "blue_fighter_result"]] = ["W", "L"]
     raw_stats.loc[1, ["red_fighter_result", "blue_fighter_result"]] = ["D", "D"]
+    raw_stats.loc[1, ["method", "round", "time"]] = ["Decision - Split", 3, "5:00"]
     raw_stats.loc[2, ["red_fighter_result", "blue_fighter_result"]] = ["NC", "NC"]
     raw_stats = raw_stats.drop(columns=["fight_outcome"], errors="ignore")
     return raw_stats
@@ -318,3 +325,122 @@ def test_digit_only_fight_and_fighter_ids_are_not_coerced_to_numbers() -> None:
     assert processed.loc[0, "fight_id"] == "1234567890123456"
     assert processed.loc[0, "red_fighter_id"] == "1111111111111111"
     assert processed.loc[0, "blue_fighter_id"] == "2222222222222222"
+
+
+def test_build_processed_all_bouts_quarantines_impossible_stats() -> None:
+    """Impossible landed/attempted and percentage values leave trusted output."""
+
+    raw_stats = _with_identity(load_sample_raw_stats()).head(2).copy()
+    raw_stats.loc[0, "red_fighter_sig_str"] = "99 of 12"
+    raw_stats.loc[0, "red_fighter_sig_str_pct"] = "150"
+
+    processed, quarantined = build_processed_all_bouts_with_quality(
+        raw_stats, load_athlete_stats()
+    )
+
+    assert processed["fight_id"].tolist() == ["fight00000000001"]
+    assert len(quarantined) == 1
+    rejected = quarantined.iloc[0]
+    assert rejected["fight_id"] == "fight00000000000"
+    assert rejected["record_state"] == "quarantined"
+    assert rejected["identity_status"] == "stable"
+    assert rejected["red_fighter_sig_str"] == "99 of 12"
+    assert rejected["red_fighter_sig_str_pct"] == "150"
+    checks = deserialize_checks(rejected["check_results"])
+    failed = {check.code for check in checks if check.result == "fail"}
+    assert {"LANDED_LE_ATTEMPTED", "PERCENTAGE_IN_RANGE"}.issubset(failed)
+    for check in checks:
+        assert check.code in CHECK_DEFINITIONS
+        assert check.severity == check_severity(check.code).value
+
+
+def test_build_processed_all_bouts_quarantines_invalid_outcome_markers_without_raising() -> None:
+    """Unsupported result pairs become machine-readable quarantine rows."""
+
+    raw_stats = _with_identity(load_sample_raw_stats()).head(2).copy()
+    raw_stats.loc[0, ["red_fighter_result", "blue_fighter_result"]] = ["W", "W"]
+
+    processed, quarantined = build_processed_all_bouts_with_quality(
+        raw_stats, load_athlete_stats()
+    )
+
+    assert processed["fight_id"].tolist() == ["fight00000000001"]
+    assert len(quarantined) == 1
+    rejected = quarantined.iloc[0]
+    assert rejected["identity_status"] == "stable"
+    assert rejected["record_state"] == "quarantined"
+    assert rejected["red_fighter_result"] == "W"
+    assert rejected["blue_fighter_result"] == "W"
+    checks = deserialize_checks(rejected["check_results"])
+    failed = {check.code for check in checks if check.result == "fail"}
+    assert "RESULT_MARKER_SUPPORTED" in failed
+    assert any(check.code == "RESULT_MARKER_SUPPORTED" and check.severity == "hard" for check in checks)
+
+    conflicting = _with_identity(load_sample_raw_stats()).head(1).copy()
+    conflicting["fight_outcome"] = "red_win"
+    conflicting.loc[0, ["red_fighter_result", "blue_fighter_result"]] = ["W", "W"]
+    processed_conflict, quarantined_conflict = build_processed_all_bouts_with_quality(
+        conflicting, load_athlete_stats()
+    )
+    assert processed_conflict.empty
+    assert len(quarantined_conflict) == 1
+    conflict_checks = deserialize_checks(
+        quarantined_conflict.iloc[0]["check_results"]
+    )
+    assert any(
+        check.code == "RESULT_MARKER_SUPPORTED" and check.result == "fail"
+        for check in conflict_checks
+    )
+
+
+@pytest.mark.parametrize("placeholder", ["nan", "None", "null"])
+def test_build_processed_all_bouts_rejects_placeholder_ids_on_new_rows(
+    placeholder: str,
+) -> None:
+    """New rows with placeholder string IDs are quarantined, never trusted."""
+
+    raw_stats = _with_identity(load_sample_raw_stats()).head(1).copy()
+    raw_stats.loc[0, "fight_id"] = placeholder
+
+    processed, quarantined = build_processed_all_bouts_with_quality(
+        raw_stats, load_athlete_stats()
+    )
+
+    assert processed.empty
+    assert len(quarantined) == 1
+    rejected = quarantined.iloc[0]
+    assert rejected["identity_status"] == "invalid"
+    assert rejected["record_state"] == "quarantined"
+    checks = deserialize_checks(rejected["check_results"])
+    assert any(
+        check.code == "FIGHT_ID_REQUIRED"
+        and check.result == "fail"
+        and check.severity == "hard"
+        for check in checks
+    )
+
+
+def test_build_processed_all_bouts_publishes_canonical_quality_columns() -> None:
+    """Published and quarantined frames use the shared fidelity_contract schema."""
+
+    raw_stats = _with_identity(load_sample_raw_stats()).head(2).copy()
+    raw_stats.loc[0, "red_fighter_sig_str"] = "99 of 12"
+    raw_stats.loc[0, "red_fighter_sig_str_pct"] = "150"
+
+    processed, quarantined = build_processed_all_bouts_with_quality(
+        raw_stats, load_athlete_stats()
+    )
+
+    assert not processed.empty
+    assert not quarantined.empty
+    for frame in (processed, quarantined):
+        for column in QUALITY_COLUMNS:
+            assert column in frame.columns
+        for payload in frame["check_results"]:
+            checks = deserialize_checks(payload)
+            assert checks
+            for check in checks:
+                assert check.code in CHECK_DEFINITIONS
+                assert check.severity == check_severity(check.code).value
+    assert set(processed["record_state"]) <= {"valid", "warning"}
+    assert set(quarantined["record_state"]) == {"quarantined"}

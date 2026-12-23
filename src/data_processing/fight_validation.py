@@ -23,59 +23,78 @@ from dataclasses import dataclass, field
 import math
 import numbers
 import re
-from typing import Any, Literal, Mapping, Sequence
+from typing import Any, Literal, Mapping, Sequence, cast
 
 import pandas as pd  # type: ignore[import-untyped]
 
-
-# ---------------------------------------------------------------------------
-# Normative vocabularies
-# ---------------------------------------------------------------------------
-
-CANONICAL_OUTCOMES: frozenset[str] = frozenset(
-    {"red_win", "blue_win", "draw", "no_contest"}
+from .fidelity_contract import (
+    CHECK_DEFINITIONS,
+    CHECK_RESULTS_COLUMN,
+    CORNER_BLUE,
+    CORNER_RED,
+    EVENT_ID_COLUMN,
+    FIGHT_ID_COLUMN,
+    FIGHT_URL_COLUMN,
+    IDENTITY_PROVENANCE_COLUMNS,
+    IDENTITY_STATUS_COLUMN,
+    LEGACY_IDENTITY_COLUMNS,
+    QUALITY_COLUMNS,
+    QUARANTINE_COLUMNS,
+    RECORD_STATE_COLUMN,
+    RED_CORNER_COLUMN,
+    RED_FIGHTER_ID_COLUMN,
+    BLUE_CORNER_COLUMN,
+    BLUE_FIGHTER_ID_COLUMN,
+    ROUND_RECONCILIATION_STATUS_COLUMN,
+    SOURCE_PROVIDER_COLUMN,
+    CheckCode,
+    CheckRecord,
+    CheckResult,
+    FightOutcome,
+    IdentityStatus,
+    NotCheckedReason,
+    PropagationTarget,
+    QuarantineRecord,
+    RecordState,
+    RecordType,
+    RoundReconciliationStatus,
+    Severity as ContractSeverity,
+    aggregate_record_state,
+    build_quarantine_record,
+    fight_record_key,
+    is_missing_value,
+    is_valid_identifier,
+    normalize_result_marker,
+    serialize_checks,
 )
-CHECK_RESULTS: tuple[str, ...] = ("pass", "fail", "not_checked")
-SEVERITIES: tuple[str, ...] = ("hard", "warning")
-RECORD_STATES: tuple[str, ...] = ("valid", "warning", "quarantined")
-NOT_CHECKED_REASONS: tuple[str, ...] = ("not_applicable", "evidence_unavailable")
-ROUND_RECONCILIATION_STATUSES: tuple[str, ...] = (
-    "reconciled",
-    "reconciled_with_not_checked",
-    "unavailable",
-    "incomplete",
-    "invalid",
-    "mismatch",
+
+
+# ---------------------------------------------------------------------------
+# Normative vocabularies (derived from the shared fidelity contract)
+# ---------------------------------------------------------------------------
+
+CANONICAL_OUTCOMES: frozenset[str] = frozenset(outcome.value for outcome in FightOutcome)
+CHECK_RESULTS: tuple[str, ...] = tuple(result.value for result in CheckResult)
+SEVERITIES: tuple[str, ...] = tuple(severity.value for severity in ContractSeverity)
+RECORD_STATES: tuple[str, ...] = tuple(state.value for state in RecordState)
+NOT_CHECKED_REASONS: tuple[str, ...] = tuple(reason.value for reason in NotCheckedReason)
+ROUND_RECONCILIATION_STATUSES: tuple[str, ...] = tuple(
+    status.value for status in RoundReconciliationStatus
 )
 
 CheckResultValue = Literal["pass", "fail", "not_checked"]
 Severity = Literal["hard", "warning"]
-RecordState = Literal["valid", "warning", "quarantined"]
-NotCheckedReason = Literal["not_applicable", "evidence_unavailable"]
+RecordStateValue = Literal["valid", "warning", "quarantined"]
+NotCheckedReasonValue = Literal["not_applicable", "evidence_unavailable"]
 
-STABLE_IDENTITY_STATUS = "stable"
-LEGACY_FALLBACK_STATUS = "legacy_fallback"
+STABLE_IDENTITY_STATUS = IdentityStatus.STABLE.value
+LEGACY_FALLBACK_STATUS = IdentityStatus.LEGACY_FALLBACK.value
+INVALID_IDENTITY_STATUS = IdentityStatus.INVALID.value
 VALID_IDENTITY_STATUSES: frozenset[str] = frozenset(
     {STABLE_IDENTITY_STATUS, LEGACY_FALLBACK_STATUS}
 )
 
 DECISIVE_OUTCOMES: frozenset[str] = frozenset({"red_win", "blue_win"})
-
-# Mirrors ``src.data_processing.stats_processing.RESULT_ALIASES`` so this
-# validation boundary stays self-contained and can report unsupported markers
-# as machine-readable failures instead of raising.
-RESULT_MARKER_ALIASES: dict[str, str] = {
-    "W": "W",
-    "WIN": "W",
-    "L": "L",
-    "LOSS": "L",
-    "D": "D",
-    "DRAW": "D",
-    "NC": "NC",
-    "N/C": "NC",
-    "NO CONTEST": "NC",
-    "NO-CONTEST": "NC",
-}
 
 SUPPORTED_RESULT_PAIRS: dict[tuple[str, str], str] = {
     ("W", "L"): "red_win",
@@ -84,26 +103,8 @@ SUPPORTED_RESULT_PAIRS: dict[tuple[str, str], str] = {
     ("NC", "NC"): "no_contest",
 }
 
-LEGACY_IDENTITY_COLUMNS: tuple[str, ...] = (
-    "red_fighter_name",
-    "blue_fighter_name",
-    "event_date",
-    "event_name",
-    "method",
-    "round",
-    "time",
-)
-
-PROVENANCE_FIELDS: tuple[str, ...] = (
+PROVENANCE_FIELDS: tuple[str, ...] = IDENTITY_PROVENANCE_COLUMNS + (
     "source",
-    "fight_id",
-    "event_id",
-    "red_fighter_id",
-    "blue_fighter_id",
-    "fight_url",
-    "event_url",
-    "red_fighter_url",
-    "blue_fighter_url",
     "red_fighter_name",
     "blue_fighter_name",
     "event_date",
@@ -147,78 +148,37 @@ PERCENTAGE_FIELDS: tuple[str, ...] = tuple(
 )
 
 # ---------------------------------------------------------------------------
-# Stable check codes and their fixed severities
+# Stable check codes and their fixed severities (single source: contract)
 # ---------------------------------------------------------------------------
 
 CHECK_SEVERITIES: dict[str, Severity] = {
-    # Identity checks
-    "FIGHT_ID_REQUIRED": "hard",
-    "IDENTITY_STATUS_VALID": "hard",
-    "EVENT_ID_REQUIRED": "hard",
-    "RED_FIGHTER_ID_REQUIRED": "hard",
-    "BLUE_FIGHTER_ID_REQUIRED": "hard",
-    "CORNER_IDS_DISTINCT": "hard",
-    "FIGHTER_NAMES_REQUIRED": "hard",
-    "EVENT_DATE_REQUIRED": "hard",
-    "LEGACY_FALLBACK_KEY_REQUIRED": "hard",
-    "LEGACY_FALLBACK_USED": "warning",
-    "FIGHT_ID_CONFLICT": "hard",
-    # Outcome and method checks
-    "FIGHT_OUTCOME_CANONICAL": "hard",
-    "RESULT_MARKERS_VALID": "hard",
-    "RESULT_OUTCOME_CONSISTENT": "hard",
-    "METHOD_PRESENT": "warning",
-    "METHOD_OUTCOME_COMPATIBLE": "warning",
-    # Numeric metric checks
-    "FIGHT_TOTAL_METRIC_PRESENT": "warning",
-    "RATIO_SYNTAX_VALID": "hard",
-    "COUNT_INTEGER_VALID": "hard",
-    "NON_NEGATIVE_VALUES": "hard",
-    "LANDED_LE_ATTEMPTED": "hard",
-    "SIG_STR_TARGET_DECOMPOSITION": "hard",
-    "SIG_STR_POSITION_DECOMPOSITION": "hard",
-    "CONTROL_TIME_VALID": "hard",
-    "CONTROL_TIME_WITHIN_DURATION": "hard",
-    "PERCENTAGE_PARSEABLE": "hard",
-    "PERCENTAGE_RANGE": "hard",
-    "PERCENTAGE_RECOMPUTATION": "hard",
-    "ZERO_DENOMINATOR_PERCENTAGE": "hard",
-    # Finish round, elapsed time, and schedule checks
-    "FINISH_ROUND_PRESENT": "warning",
-    "FINISH_ROUND_VALID": "hard",
-    "ELAPSED_TIME_PRESENT": "warning",
-    "ELAPSED_TIME_VALID": "hard",
-    "SCHEDULE_FORMAT_VALID": "warning",
-    "FINISH_ROUND_WITHIN_SCHEDULE": "hard",
-    "ELAPSED_TIME_WITHIN_ROUND": "hard",
-    "DECISION_FINISH_ROUND": "warning",
-    # Optional round-layer integration
-    "ROUND_TABLE_MISSING": "warning",
-    "ROUND_RECONCILIATION_STATUS_VALID": "hard",
+    code.value: ContractSeverity(definition.severity.value).value
+    for code, definition in CHECK_DEFINITIONS.items()
 }
 
-# Hard failures in this set are identity/outcome defects and propagate to
-# dependent round sets as well as derived fight-total outputs.
+# Hard failures in this set are identity/canonical-outcome defects and
+# propagate to dependent round sets as well as derived fight-total outputs.
 IDENTITY_OR_OUTCOME_CODES: frozenset[str] = frozenset(
     {
-        "FIGHT_ID_REQUIRED",
-        "IDENTITY_STATUS_VALID",
-        "EVENT_ID_REQUIRED",
-        "RED_FIGHTER_ID_REQUIRED",
-        "BLUE_FIGHTER_ID_REQUIRED",
-        "CORNER_IDS_DISTINCT",
-        "FIGHTER_NAMES_REQUIRED",
-        "EVENT_DATE_REQUIRED",
-        "LEGACY_FALLBACK_KEY_REQUIRED",
-        "FIGHT_ID_CONFLICT",
-        "FIGHT_OUTCOME_CANONICAL",
-        "RESULT_MARKERS_VALID",
-        "RESULT_OUTCOME_CONSISTENT",
+        CheckCode.FIGHT_ID_REQUIRED.value,
+        CheckCode.IDENTITY_STATUS_VALID.value,
+        CheckCode.EVENT_ID_REQUIRED.value,
+        CheckCode.RED_FIGHTER_ID_REQUIRED.value,
+        CheckCode.BLUE_FIGHTER_ID_REQUIRED.value,
+        CheckCode.FIGHTER_IDS_DISTINCT.value,
+        CheckCode.FIGHTER_NAMES_REQUIRED.value,
+        CheckCode.EVENT_DATE_REQUIRED.value,
+        CheckCode.LEGACY_FALLBACK_KEY_REQUIRED.value,
+        CheckCode.FIGHT_ID_CONFLICT.value,
+        CheckCode.FIGHT_OUTCOME_SUPPORTED.value,
+        CheckCode.RESULT_MARKER_SUPPORTED.value,
+        CheckCode.FIGHT_OUTCOME_CONSISTENT.value,
     }
 )
 
-PROPAGATION_TARGET_FIGHT_TOTAL = "fight_total_and_derived_outputs"
-PROPAGATION_TARGET_IDENTITY = "fight_total_round_set_and_derived_outputs"
+PROPAGATION_TARGET_FIGHT_TOTAL = PropagationTarget.FIGHT_TOTAL.value
+PROPAGATION_TARGET_IDENTITY = PropagationTarget.DEPENDENT_RECORDS.value
+PROPAGATION_TARGET_MISMATCH = PropagationTarget.FIGHT_TOTAL_AND_ROUND_SET.value
 PROPAGATION_TARGETS_FIGHT_TOTAL: tuple[str, ...] = (
     "all_bouts_fight_totals",
     "decisive_only",
@@ -231,20 +191,11 @@ PROPAGATION_TARGETS_IDENTITY: tuple[str, ...] = (
     "dependent_round_sets",
     "certified_per_round",
 )
+PROPAGATION_TARGETS_MISMATCH: tuple[str, ...] = PROPAGATION_TARGETS_IDENTITY
 
-QUALITY_COLUMNS: tuple[str, ...] = (
-    "record_state",
-    "round_reconciliation_status",
-    "checks",
-    "failed_check_codes",
-    "hard_failure_codes",
-    "warning_failure_codes",
-    "not_checked_codes",
-    "propagation_target",
-    "propagation_targets",
+_MISSING_TOKENS: frozenset[str] = frozenset(
+    {"", "-", "--", "---", "none", "nan", "null", "<na>"}
 )
-
-_MISSING_TOKENS: frozenset[str] = frozenset({"", "-", "--", "---"})
 _RATIO_PATTERN = re.compile(r"([+-]?\d+)\s+of\s+([+-]?\d+)", re.IGNORECASE)
 _INTEGER_PATTERN = re.compile(r"[+-]?\d+")
 _NUMBER_PATTERN = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)")
@@ -268,59 +219,33 @@ class FightTotalCheck:
     check_code: str
     check_result: CheckResultValue
     severity: Severity
-    reason: NotCheckedReason | None = None
+    reason: str | None = None
     observed_values: Mapping[str, Any] = field(default_factory=dict)
     message: str | None = None
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "check_code": self.check_code,
-            "check_result": self.check_result,
-            "severity": self.severity,
-            "reason": self.reason,
-            "observed_values": _json_safe(dict(self.observed_values)),
-            "message": self.message,
-        }
-
-
-@dataclass(frozen=True)
-class QuarantineRecord:
-    """Auditable quarantine entry for one quarantined fight total."""
-
-    record_type: str
-    grain_key: str
-    source_key: Mapping[str, Any]
-    provenance: Mapping[str, Any]
-    failed_checks: tuple[FightTotalCheck, ...]
-    failed_check_codes: tuple[str, ...]
-    severity: Severity
-    check_result: CheckResultValue
-    observed_values: Mapping[str, Any]
-    propagation_target: str
-    propagation_targets: tuple[str, ...]
-    record_state: RecordState = "quarantined"
-    source_index: Any = None
+    @property
+    def code(self) -> str:
+        return self.check_code
 
     @property
-    def key(self) -> str:
-        return self.grain_key
+    def result(self) -> str:
+        return self.check_result
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "record_type": self.record_type,
-            "grain_key": self.grain_key,
-            "source_key": _json_safe(dict(self.source_key)),
-            "provenance": _json_safe(dict(self.provenance)),
-            "record_state": self.record_state,
-            "check_result": self.check_result,
-            "severity": self.severity,
-            "failed_check_codes": list(self.failed_check_codes),
-            "failed_checks": [check.to_dict() for check in self.failed_checks],
-            "observed_values": _json_safe(dict(self.observed_values)),
-            "propagation_target": self.propagation_target,
-            "propagation_targets": list(self.propagation_targets),
-            "source_index": _json_safe(self.source_index),
-        }
+    def to_contract_record(self) -> CheckRecord:
+        """Return the canonical fidelity-contract check record."""
+
+        return CheckRecord(
+            code=self.check_code,
+            result=self.check_result,
+            severity=self.severity,
+            detail=self.message or "",
+            reason=self.reason or "",
+        )
+
+    def to_dict(self) -> dict[str, str]:
+        """Serialize in the canonical ``fidelity_contract.CheckRecord`` payload shape."""
+
+        return self.to_contract_record().to_dict()
 
 
 @dataclass(frozen=True)
@@ -331,7 +256,8 @@ class FightTotalAssessment:
     grain_key: str
     source_key: Mapping[str, Any]
     provenance: Mapping[str, Any]
-    record_state: RecordState
+    identity_status: str
+    record_state: RecordStateValue
     round_reconciliation_status: str
     checks: tuple[FightTotalCheck, ...]
     failed_check_codes: tuple[str, ...]
@@ -342,6 +268,14 @@ class FightTotalAssessment:
     propagation_targets: tuple[str, ...]
     observed_values: Mapping[str, Any]
 
+    @property
+    def check_results(self) -> str:
+        """Canonical serialized ``check_results`` payload for CSV columns."""
+
+        return serialize_checks(
+            [check.to_contract_record() for check in self.checks]
+        )
+
     def checks_with_code(self, check_code: str) -> tuple[FightTotalCheck, ...]:
         return tuple(check for check in self.checks if check.check_code == check_code)
 
@@ -351,8 +285,10 @@ class FightTotalAssessment:
             "grain_key": self.grain_key,
             "source_key": _json_safe(dict(self.source_key)),
             "provenance": _json_safe(dict(self.provenance)),
+            "identity_status": self.identity_status,
             "record_state": self.record_state,
             "round_reconciliation_status": self.round_reconciliation_status,
+            "check_results": self.check_results,
             "checks": [check.to_dict() for check in self.checks],
             "failed_check_codes": list(self.failed_check_codes),
             "hard_failure_codes": list(self.hard_failure_codes),
@@ -410,11 +346,13 @@ class FightTotalsValidationResult:
             "quarantine_record_count": len(self.quarantine_records),
         }
 
-    def quarantined_records_for(self, grain_key: str) -> tuple[QuarantineRecord, ...]:
+    def quarantined_records_for(
+        self, grain_key: str
+    ) -> tuple[QuarantineRecord, ...]:
         return tuple(
             record
             for record in self.quarantine_records
-            if record.grain_key == grain_key
+            if record.record_key == grain_key
         )
 
 
@@ -442,49 +380,21 @@ class _Schedule:
 
 
 def _is_missing(value: Any) -> bool:
-    if value is None:
+    if is_missing_value(value):
         return True
     if isinstance(value, str):
-        return value.strip() in _MISSING_TOKENS
-    if isinstance(value, (bool, list, tuple, dict, set)):
-        return False
-    if isinstance(value, float) and math.isnan(value):
-        return True
-    try:
-        missing = pd.isna(value)
-    except (TypeError, ValueError):
-        return False
-    if not isinstance(missing, bool):
-        try:
-            return bool(missing)
-        except (TypeError, ValueError):
-            return False
-    return missing
+        return value.strip().lower() in _MISSING_TOKENS
+    return False
 
 
 def _is_null(value: Any) -> bool:
     """Return True only for null/NaN sentinels, never for source placeholders."""
 
-    if value is None:
-        return True
-    if isinstance(value, (str, bool, list, tuple, dict, set)):
-        return False
-    if isinstance(value, float) and math.isnan(value):
-        return True
-    try:
-        missing = pd.isna(value)
-    except (TypeError, ValueError):
-        return False
-    if not isinstance(missing, bool):
-        try:
-            return bool(missing)
-        except (TypeError, ValueError):
-            return False
-    return missing
+    return is_missing_value(value)
 
 
 def _plain_value(value: Any) -> Any:
-    if _is_null(value):
+    if is_missing_value(value):
         return None
     if isinstance(value, Mapping):
         return {str(key): _plain_value(item) for key, item in value.items()}
@@ -508,6 +418,14 @@ def _json_safe(value: Any) -> Any:
 
 def _text_value(value: Any) -> str | None:
     if _is_missing(value):
+        return None
+    return str(value).strip()
+
+
+def _identifier_value(value: Any) -> str | None:
+    """Return a normalized identifier only when it is present and non-placeholder."""
+
+    if not is_valid_identifier(value):
         return None
     return str(value).strip()
 
@@ -632,9 +550,10 @@ def _parse_schedule(value: Any) -> _Schedule | None:
 def _normalize_result_marker(value: Any) -> str | None:
     if _is_missing(value):
         return None
-    if not isinstance(value, str):
+    try:
+        return normalize_result_marker(value)
+    except ValueError:
         return None
-    return RESULT_MARKER_ALIASES.get(value.strip().upper())
 
 
 def _parse_boolish(value: Any) -> bool | None:
@@ -676,12 +595,14 @@ def _make_check(
     check_code: str,
     check_result: CheckResultValue,
     *,
-    reason: NotCheckedReason | None = None,
+    reason: str | None = None,
     observed_values: Mapping[str, Any] | None = None,
     message: str | None = None,
 ) -> FightTotalCheck:
     if check_code not in CHECK_SEVERITIES:
         raise ValueError(f"Unknown check code: {check_code}")
+    if check_result not in CHECK_RESULTS:
+        raise ValueError(f"{check_code}: unknown check result {check_result}")
     if check_result == "not_checked" and reason is None:
         raise ValueError(f"{check_code}: not_checked requires a reason")
     if check_result != "not_checked" and reason is not None:
@@ -722,7 +643,7 @@ def _fail(
 
 def _not_checked(
     check_code: str,
-    reason: NotCheckedReason,
+    reason: str,
     *,
     observed_values: Mapping[str, Any] | None = None,
     message: str | None = None,
@@ -752,11 +673,7 @@ def _legacy_key_mapping(raw: Mapping[str, Any]) -> dict[str, Any]:
 def _grain_key(raw: Mapping[str, Any], fight_id: str | None) -> str:
     if fight_id is not None:
         return fight_id
-    parts: list[str] = []
-    for column in LEGACY_IDENTITY_COLUMNS:
-        value = _plain_value(raw.get(column))
-        parts.append("" if value is None else str(value).strip())
-    return "legacy:" + "|".join(parts)
+    return fight_record_key(raw)
 
 
 def _source_key(
@@ -768,19 +685,52 @@ def _source_key(
     key: dict[str, Any] = {
         "fight_id": fight_id,
         "identity_status": effective_identity_status,
-        "event_id": _plain_value(raw.get("event_id")),
-        "red_fighter_id": _plain_value(raw.get("red_fighter_id")),
-        "blue_fighter_id": _plain_value(raw.get("blue_fighter_id")),
+        "event_id": _identifier_value(raw.get("event_id")),
+        "red_fighter_id": _identifier_value(raw.get("red_fighter_id")),
+        "blue_fighter_id": _identifier_value(raw.get("blue_fighter_id")),
     }
     key.update(_legacy_key_mapping(raw))
     return key
 
 
+def _source_provider_value(raw: Mapping[str, Any]) -> str:
+    for key in (SOURCE_PROVIDER_COLUMN, "source"):
+        value = _text_value(raw.get(key))
+        if value is not None:
+            return value
+    return ""
+
+
 def _provenance(raw: Mapping[str, Any]) -> dict[str, Any]:
-    return {
-        field_name: _plain_value(raw.get(field_name))
-        for field_name in PROVENANCE_FIELDS
-    }
+    provenance: dict[str, Any] = {}
+    for field_name in PROVENANCE_FIELDS:
+        if field_name in (SOURCE_PROVIDER_COLUMN, "source"):
+            provenance[field_name] = _source_provider_value(raw)
+        elif field_name == RED_CORNER_COLUMN:
+            provenance[field_name] = _text_value(raw.get(field_name)) or CORNER_RED
+        elif field_name == BLUE_CORNER_COLUMN:
+            provenance[field_name] = _text_value(raw.get(field_name)) or CORNER_BLUE
+        else:
+            provenance[field_name] = _plain_value(raw.get(field_name))
+    return provenance
+
+
+def _quarantine_source_row(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalize source provenance for ``build_quarantine_record``."""
+
+    row = dict(raw)
+    row[FIGHT_ID_COLUMN] = _identifier_value(raw.get(FIGHT_ID_COLUMN)) or ""
+    row[EVENT_ID_COLUMN] = _identifier_value(raw.get(EVENT_ID_COLUMN)) or ""
+    row[RED_FIGHTER_ID_COLUMN] = _identifier_value(raw.get(RED_FIGHTER_ID_COLUMN)) or ""
+    row[BLUE_FIGHTER_ID_COLUMN] = _identifier_value(raw.get(BLUE_FIGHTER_ID_COLUMN)) or ""
+    row[SOURCE_PROVIDER_COLUMN] = _source_provider_value(raw)
+    row[FIGHT_URL_COLUMN] = _text_value(raw.get(FIGHT_URL_COLUMN)) or ""
+    row["event_url"] = _text_value(raw.get("event_url")) or ""
+    row["red_fighter_url"] = _text_value(raw.get("red_fighter_url")) or ""
+    row["blue_fighter_url"] = _text_value(raw.get("blue_fighter_url")) or ""
+    row[RED_CORNER_COLUMN] = _text_value(raw.get(RED_CORNER_COLUMN)) or CORNER_RED
+    row[BLUE_CORNER_COLUMN] = _text_value(raw.get(BLUE_CORNER_COLUMN)) or CORNER_BLUE
+    return row
 
 
 def _percent_placeholder_allowed(
@@ -846,7 +796,7 @@ def _validate_row(
     # Identity
     # ------------------------------------------------------------------
     fight_id_raw = raw.get("fight_id")
-    fight_id = _text_value(fight_id_raw)
+    fight_id = _identifier_value(fight_id_raw)
     fight_id_present = fight_id is not None
 
     status_raw = raw.get("identity_status")
@@ -873,6 +823,14 @@ def _validate_row(
     is_legacy_fallback = (
         effective_status == LEGACY_FALLBACK_STATUS and not fight_id_present
     )
+    if identity_violations or effective_status is None:
+        resolved_identity_status = INVALID_IDENTITY_STATUS
+    elif is_legacy_fallback:
+        resolved_identity_status = LEGACY_FALLBACK_STATUS
+    elif effective_status == STABLE_IDENTITY_STATUS and fight_id_present:
+        resolved_identity_status = STABLE_IDENTITY_STATUS
+    else:
+        resolved_identity_status = INVALID_IDENTITY_STATUS
     grain_key = _grain_key(raw, fight_id)
 
     if identity_violations:
@@ -921,7 +879,7 @@ def _validate_row(
         )
 
     def _required_id_check(field_name: str, check_code: str) -> None:
-        value = _text_value(raw.get(field_name))
+        value = _identifier_value(raw.get(field_name))
         if is_legacy_fallback:
             checks.append(
                 _not_checked(
@@ -947,13 +905,13 @@ def _validate_row(
     _required_id_check("red_fighter_id", "RED_FIGHTER_ID_REQUIRED")
     _required_id_check("blue_fighter_id", "BLUE_FIGHTER_ID_REQUIRED")
 
-    red_id = _text_value(raw.get("red_fighter_id"))
-    blue_id = _text_value(raw.get("blue_fighter_id"))
+    red_id = _identifier_value(raw.get("red_fighter_id"))
+    blue_id = _identifier_value(raw.get("blue_fighter_id"))
     if red_id is not None and blue_id is not None:
         if red_id == blue_id:
             checks.append(
                 _fail(
-                    "CORNER_IDS_DISTINCT",
+                    "FIGHTER_IDS_DISTINCT",
                     observed_values={
                         "red_fighter_id": red_id,
                         "blue_fighter_id": blue_id,
@@ -963,7 +921,7 @@ def _validate_row(
         else:
             checks.append(
                 _pass(
-                    "CORNER_IDS_DISTINCT",
+                    "FIGHTER_IDS_DISTINCT",
                     observed_values={
                         "red_fighter_id": red_id,
                         "blue_fighter_id": blue_id,
@@ -973,7 +931,7 @@ def _validate_row(
     elif is_legacy_fallback:
         checks.append(
             _not_checked(
-                "CORNER_IDS_DISTINCT",
+                "FIGHTER_IDS_DISTINCT",
                 "not_applicable",
                 observed_values={"identity_status": LEGACY_FALLBACK_STATUS},
             )
@@ -981,7 +939,7 @@ def _validate_row(
     else:
         checks.append(
             _not_checked(
-                "CORNER_IDS_DISTINCT",
+                "FIGHTER_IDS_DISTINCT",
                 "evidence_unavailable",
                 observed_values={
                     "red_fighter_id": red_id,
@@ -1035,7 +993,7 @@ def _validate_row(
         )
         checks.append(
             _not_checked(
-                "LEGACY_FALLBACK_USED",
+                "IDENTITY_LEGACY_FALLBACK",
                 "not_applicable",
                 observed_values={"identity_status": effective_status},
             )
@@ -1044,7 +1002,7 @@ def _validate_row(
         missing_legacy = {
             column: _plain_value(raw.get(column))
             for column in LEGACY_IDENTITY_COLUMNS
-            if _is_missing(raw.get(column))
+            if not is_valid_identifier(raw.get(column))
         }
         if missing_legacy:
             checks.append(
@@ -1065,7 +1023,7 @@ def _validate_row(
             )
         checks.append(
             _fail(
-                "LEGACY_FALLBACK_USED",
+                "IDENTITY_LEGACY_FALLBACK",
                 observed_values={
                     "grain_key": grain_key,
                     "identity_status": LEGACY_FALLBACK_STATUS,
@@ -1110,14 +1068,14 @@ def _validate_row(
     if outcome_is_canonical:
         checks.append(
             _pass(
-                "FIGHT_OUTCOME_CANONICAL",
+                "FIGHT_OUTCOME_SUPPORTED",
                 observed_values={"fight_outcome": outcome},
             )
         )
     else:
         checks.append(
             _fail(
-                "FIGHT_OUTCOME_CANONICAL",
+                "FIGHT_OUTCOME_SUPPORTED",
                 observed_values={"fight_outcome": _plain_value(outcome_raw)},
             )
         )
@@ -1146,7 +1104,7 @@ def _validate_row(
     if marker_violations:
         checks.append(
             _fail(
-                "RESULT_MARKERS_VALID",
+                "RESULT_MARKER_SUPPORTED",
                 observed_values={
                     "red_fighter_result": _plain_value(
                         raw.get("red_fighter_result")
@@ -1161,7 +1119,7 @@ def _validate_row(
     else:
         checks.append(
             _pass(
-                "RESULT_MARKERS_VALID",
+                "RESULT_MARKER_SUPPORTED",
                 observed_values={
                     "red_fighter_result": red_marker_norm,
                     "blue_fighter_result": blue_marker_norm,
@@ -1175,7 +1133,7 @@ def _validate_row(
         if derived_outcome == outcome:
             checks.append(
                 _pass(
-                    "RESULT_OUTCOME_CONSISTENT",
+                    "FIGHT_OUTCOME_CONSISTENT",
                     observed_values={
                         "derived_outcome": derived_outcome,
                         "fight_outcome": outcome,
@@ -1185,7 +1143,7 @@ def _validate_row(
         else:
             checks.append(
                 _fail(
-                    "RESULT_OUTCOME_CONSISTENT",
+                    "FIGHT_OUTCOME_CONSISTENT",
                     observed_values={
                         "derived_outcome": derived_outcome,
                         "fight_outcome": outcome,
@@ -1195,7 +1153,7 @@ def _validate_row(
     else:
         checks.append(
             _not_checked(
-                "RESULT_OUTCOME_CONSISTENT",
+                "FIGHT_OUTCOME_CONSISTENT",
                 "evidence_unavailable",
                 observed_values={
                     "derived_outcome": derived_outcome,
@@ -1219,7 +1177,7 @@ def _validate_row(
     if method is None or not outcome_is_canonical:
         checks.append(
             _not_checked(
-                "METHOD_OUTCOME_COMPATIBLE",
+                "METHOD_OUTCOME_CONSISTENT",
                 "evidence_unavailable",
                 observed_values={
                     "method": method,
@@ -1232,7 +1190,7 @@ def _validate_row(
         if category == "unknown":
             checks.append(
                 _not_checked(
-                    "METHOD_OUTCOME_COMPATIBLE",
+                    "METHOD_OUTCOME_CONSISTENT",
                     "evidence_unavailable",
                     observed_values={
                         "method": method,
@@ -1256,11 +1214,11 @@ def _validate_row(
             }
             if incompatible:
                 checks.append(
-                    _fail("METHOD_OUTCOME_COMPATIBLE", observed_values=observed)
+                    _fail("METHOD_OUTCOME_CONSISTENT", observed_values=observed)
                 )
             else:
                 checks.append(
-                    _pass("METHOD_OUTCOME_COMPATIBLE", observed_values=observed)
+                    _pass("METHOD_OUTCOME_CONSISTENT", observed_values=observed)
                 )
 
     # ------------------------------------------------------------------
@@ -1443,12 +1401,12 @@ def _validate_row(
     }
     if negatives:
         checks.append(
-            _fail("NON_NEGATIVE_VALUES", observed_values={"negative_values": negatives})
+            _fail("VALUE_NON_NEGATIVE", observed_values={"negative_values": negatives})
         )
     elif numeric_unavailable:
         checks.append(
             _not_checked(
-                "NON_NEGATIVE_VALUES",
+                "VALUE_NON_NEGATIVE",
                 "evidence_unavailable",
                 observed_values={"unavailable_fields": sorted(set(numeric_unavailable))},
             )
@@ -1456,7 +1414,7 @@ def _validate_row(
     else:
         checks.append(
             _pass(
-                "NON_NEGATIVE_VALUES",
+                "VALUE_NON_NEGATIVE",
                 observed_values={"validated_values": len(numeric_values)},
             )
         )
@@ -1554,10 +1512,10 @@ def _validate_row(
         )
 
     checks.append(
-        _decomposition_check("SIG_STR_TARGET_DECOMPOSITION", _TARGET_PARTS)
+        _decomposition_check("SIG_STR_TARGET_RECONCILIATION", _TARGET_PARTS)
     )
     checks.append(
-        _decomposition_check("SIG_STR_POSITION_DECOMPOSITION", _POSITION_PARTS)
+        _decomposition_check("SIG_STR_POSITION_RECONCILIATION", _POSITION_PARTS)
     )
 
     # Control time parse and non-negative already covered; validate syntax.
@@ -1636,12 +1594,12 @@ def _validate_row(
     )
     if pct_violations:
         checks.append(
-            _fail("PERCENTAGE_RANGE", observed_values=pct_violations)
+            _fail("PERCENTAGE_IN_RANGE", observed_values=pct_violations)
         )
     elif missing_pct_fields or malformed_pct_fields:
         checks.append(
             _not_checked(
-                "PERCENTAGE_RANGE",
+                "PERCENTAGE_IN_RANGE",
                 "evidence_unavailable",
                 observed_values={
                     "missing_fields": missing_pct_fields,
@@ -1652,7 +1610,7 @@ def _validate_row(
     elif numeric_pct_count == 0:
         checks.append(
             _not_checked(
-                "PERCENTAGE_RANGE",
+                "PERCENTAGE_IN_RANGE",
                 "not_applicable",
                 observed_values={
                     "zero_denominator_placeholders": legitimate_pct_placeholders
@@ -1662,7 +1620,7 @@ def _validate_row(
     else:
         checks.append(
             _pass(
-                "PERCENTAGE_RANGE",
+                "PERCENTAGE_IN_RANGE",
                 observed_values={"validated_percentages": numeric_pct_count},
             )
         )
@@ -1814,14 +1772,14 @@ def _validate_row(
     if recompute_violations:
         checks.append(
             _fail(
-                "PERCENTAGE_RECOMPUTATION",
+                "PERCENTAGE_MATCHES_COUNTS",
                 observed_values=recompute_violations,
             )
         )
     elif recompute_unavailable:
         checks.append(
             _not_checked(
-                "PERCENTAGE_RECOMPUTATION",
+                "PERCENTAGE_MATCHES_COUNTS",
                 "evidence_unavailable",
                 observed_values={},
             )
@@ -1829,7 +1787,7 @@ def _validate_row(
     elif recompute_evaluated == 0:
         checks.append(
             _not_checked(
-                "PERCENTAGE_RECOMPUTATION",
+                "PERCENTAGE_MATCHES_COUNTS",
                 "not_applicable",
                 observed_values={},
             )
@@ -1837,7 +1795,7 @@ def _validate_row(
     else:
         checks.append(
             _pass(
-                "PERCENTAGE_RECOMPUTATION",
+                "PERCENTAGE_MATCHES_COUNTS",
                 observed_values={"evaluated_percentages": recompute_evaluated},
             )
         )
@@ -1942,7 +1900,7 @@ def _validate_row(
     if schedule is None:
         checks.append(
             _not_checked(
-                "SCHEDULE_FORMAT_VALID",
+                "SCHEDULED_ROUNDS_AVAILABLE",
                 "evidence_unavailable",
                 observed_values={"time_format": _plain_value(raw.get("time_format"))},
             )
@@ -1950,7 +1908,7 @@ def _validate_row(
     else:
         checks.append(
             _pass(
-                "SCHEDULE_FORMAT_VALID",
+                "SCHEDULED_ROUNDS_AVAILABLE",
                 observed_values={
                     "time_format": schedule.time_format,
                     "regulation_rounds": schedule.regulation_rounds,
@@ -1973,7 +1931,7 @@ def _validate_row(
         if 1 <= finish_round_value <= schedule.max_rounds:
             checks.append(
                 _pass(
-                    "FINISH_ROUND_WITHIN_SCHEDULE",
+                    "ROUND_WITHIN_SCHEDULE",
                     observed_values={
                         "round": finish_round_value,
                         "max_rounds": schedule.max_rounds,
@@ -1984,7 +1942,7 @@ def _validate_row(
         else:
             checks.append(
                 _fail(
-                    "FINISH_ROUND_WITHIN_SCHEDULE",
+                    "ROUND_WITHIN_SCHEDULE",
                     observed_values={
                         "round": finish_round_value,
                         "max_rounds": schedule.max_rounds,
@@ -1995,7 +1953,7 @@ def _validate_row(
     else:
         checks.append(
             _not_checked(
-                "FINISH_ROUND_WITHIN_SCHEDULE",
+                "ROUND_WITHIN_SCHEDULE",
                 "evidence_unavailable",
                 observed_values={
                     "round": finish_round_value,
@@ -2171,6 +2129,42 @@ def _validate_row(
                     },
                 )
             )
+            status_observed = {
+                "round_reconciliation_status": status_candidate
+            }
+            if status_candidate == "mismatch":
+                checks.append(
+                    _fail(
+                        "ROUND_TOTAL_RECONCILIATION",
+                        observed_values=status_observed,
+                        message="round-to-total reconciliation reported an exact mismatch",
+                    )
+                )
+            elif status_candidate == "incomplete":
+                checks.append(
+                    _fail(
+                        "ROUND_SET_INCOMPLETE",
+                        observed_values=status_observed,
+                        message="round set is incomplete; fight totals remain usable with warning",
+                    )
+                )
+            elif status_candidate == "invalid":
+                checks.append(
+                    _fail(
+                        "ROUND_SET_INVALID",
+                        observed_values=status_observed,
+                        message="round set is invalid; fight totals remain usable with warning",
+                    )
+                )
+            elif status_candidate == "reconciled_with_not_checked":
+                checks.append(
+                    _not_checked(
+                        "ROUND_RECONCILIATION_NOT_CHECKED",
+                        "evidence_unavailable",
+                        observed_values=status_observed,
+                        message="at least one round reconciliation check could not be evaluated",
+                    )
+                )
         else:
             round_status = "unavailable"
             checks.append(
@@ -2185,6 +2179,7 @@ def _validate_row(
             )
 
     table_available: bool | None = None
+    round_table_check_added = False
     if "round_table_available" in raw and not _is_missing(
         raw.get("round_table_available")
     ):
@@ -2198,25 +2193,25 @@ def _validate_row(
                     observed_values={"round_table_available": _plain_value(table_raw)},
                 )
             )
-            round_status = "unavailable"
+            round_table_check_added = True
+            if not explicit_status_valid or round_status in {
+                "reconciled",
+                "reconciled_with_not_checked",
+            }:
+                round_status = "unavailable"
         elif table_available is False:
-            checks.append(
-                _fail(
-                    "ROUND_TABLE_MISSING",
-                    observed_values={"round_table_available": False},
-                )
-            )
-            round_status = "unavailable"
+            if not explicit_status_valid or round_status in {
+                "reconciled",
+                "reconciled_with_not_checked",
+            }:
+                round_status = "unavailable"
 
     if (
-        table_available is False
-        or (
-            explicit_status_valid
-            and round_status == "unavailable"
-            and table_available is not True
+        not round_table_check_added
+        and (
+            table_available is False
+            or (explicit_status_valid and round_status == "unavailable")
         )
-    ) and not any(
-        check.check_code == "ROUND_TABLE_MISSING" for check in checks
     ):
         checks.append(
             _fail(
@@ -2245,16 +2240,30 @@ def _validate_row(
         for check in checks
         if check.check_result == "not_checked"
     )
-    material_not_checked = any(
-        check.check_result == "not_checked" and check.reason != "not_applicable"
-        for check in checks
+    contract_checks = [check.to_contract_record() for check in checks]
+    record_state = cast(
+        RecordStateValue, aggregate_record_state(contract_checks).value
     )
-    if hard_failures:
-        record_state: RecordState = "quarantined"
-    elif warning_failures or material_not_checked:
-        record_state = "warning"
-    else:
-        record_state = "valid"
+
+    identity_failure_codes = {
+        CheckCode.FIGHT_ID_REQUIRED.value,
+        CheckCode.IDENTITY_STATUS_VALID.value,
+        CheckCode.EVENT_ID_REQUIRED.value,
+        CheckCode.RED_FIGHTER_ID_REQUIRED.value,
+        CheckCode.BLUE_FIGHTER_ID_REQUIRED.value,
+        CheckCode.FIGHTER_IDS_DISTINCT.value,
+        CheckCode.FIGHTER_NAMES_REQUIRED.value,
+        CheckCode.EVENT_DATE_REQUIRED.value,
+        CheckCode.LEGACY_FALLBACK_KEY_REQUIRED.value,
+        CheckCode.FIGHT_ID_CONFLICT.value,
+    }
+    if any(
+        check.check_result == "fail"
+        and check.severity == "hard"
+        and check.check_code in identity_failure_codes
+        for check in checks
+    ):
+        resolved_identity_status = INVALID_IDENTITY_STATUS
 
     propagation_target: str | None = None
     propagation_targets: tuple[str, ...] = ()
@@ -2263,6 +2272,9 @@ def _validate_row(
         if hard_codes_set & IDENTITY_OR_OUTCOME_CODES:
             propagation_target = PROPAGATION_TARGET_IDENTITY
             propagation_targets = PROPAGATION_TARGETS_IDENTITY
+        elif "ROUND_TOTAL_RECONCILIATION" in hard_codes_set:
+            propagation_target = PROPAGATION_TARGET_MISMATCH
+            propagation_targets = PROPAGATION_TARGETS_MISMATCH
         else:
             propagation_target = PROPAGATION_TARGET_FIGHT_TOTAL
             propagation_targets = PROPAGATION_TARGETS_FIGHT_TOTAL
@@ -2270,7 +2282,7 @@ def _validate_row(
     source_key = _source_key(
         raw,
         fight_id=fight_id,
-        effective_identity_status=effective_status,
+        effective_identity_status=resolved_identity_status,
     )
     provenance = _provenance(raw)
     observed_values = {
@@ -2282,6 +2294,7 @@ def _validate_row(
         grain_key=grain_key,
         source_key=source_key,
         provenance=provenance,
+        identity_status=resolved_identity_status,
         record_state=record_state,
         round_reconciliation_status=round_status,
         checks=tuple(checks),
@@ -2326,31 +2339,18 @@ def _annotate_frame(
     assessments: Sequence[FightTotalAssessment],
 ) -> pd.DataFrame:
     annotated = frame.copy(deep=True)
-    record_states = [assessment.record_state for assessment in assessments]
-    round_statuses = [
+    annotated[IDENTITY_STATUS_COLUMN] = [
+        assessment.identity_status for assessment in assessments
+    ]
+    annotated[RECORD_STATE_COLUMN] = [
+        assessment.record_state for assessment in assessments
+    ]
+    annotated[CHECK_RESULTS_COLUMN] = [
+        assessment.check_results for assessment in assessments
+    ]
+    annotated[ROUND_RECONCILIATION_STATUS_COLUMN] = [
         assessment.round_reconciliation_status for assessment in assessments
     ]
-    checks_column = [assessment.checks for assessment in assessments]
-    failed_codes = [assessment.failed_check_codes for assessment in assessments]
-    hard_codes = [assessment.hard_failure_codes for assessment in assessments]
-    warning_codes = [assessment.warning_failure_codes for assessment in assessments]
-    not_checked_codes = [assessment.not_checked_codes for assessment in assessments]
-    propagation_targets = [
-        assessment.propagation_target for assessment in assessments
-    ]
-    propagation_target_tuples = [
-        assessment.propagation_targets for assessment in assessments
-    ]
-
-    annotated["record_state"] = record_states
-    annotated["round_reconciliation_status"] = round_statuses
-    annotated["checks"] = checks_column
-    annotated["failed_check_codes"] = failed_codes
-    annotated["hard_failure_codes"] = hard_codes
-    annotated["warning_failure_codes"] = warning_codes
-    annotated["not_checked_codes"] = not_checked_codes
-    annotated["propagation_target"] = propagation_targets
-    annotated["propagation_targets"] = propagation_target_tuples
     return annotated
 
 
@@ -2386,7 +2386,7 @@ def validate_fight_totals(fight_totals: pd.DataFrame) -> FightTotalsValidationRe
     for position in range(row_count):
         row = raw.iloc[position]
         fight_id_value = row.get("fight_id") if "fight_id" in raw.columns else None
-        fight_ids.append(_text_value(fight_id_value))
+        fight_ids.append(_identifier_value(fight_id_value))
 
     groups: dict[str, list[int]] = {}
     for position, fight_id in enumerate(fight_ids):
@@ -2436,32 +2436,28 @@ def validate_fight_totals(fight_totals: pd.DataFrame) -> FightTotalsValidationRe
     ].copy(deep=True)
 
     quarantine_records: list[QuarantineRecord] = []
-    for assessment in assessments:
+    for position, assessment in zip(kept_positions, assessments):
         if assessment.record_state != "quarantined":
             continue
-        failed_checks = tuple(
-            check for check in assessment.checks if check.check_result == "fail"
-        )
-        quarantine_records.append(
-            QuarantineRecord(
-                record_type="fight_total",
-                grain_key=assessment.grain_key,
-                source_key=assessment.source_key,
-                provenance=assessment.provenance,
-                failed_checks=failed_checks,
-                failed_check_codes=tuple(
-                    check.check_code for check in failed_checks
-                ),
-                severity="hard",
-                check_result="fail",
-                observed_values=assessment.observed_values,
-                propagation_target=assessment.propagation_target
-                or PROPAGATION_TARGET_FIGHT_TOTAL,
-                propagation_targets=assessment.propagation_targets,
-                record_state="quarantined",
-                source_index=assessment.source_index,
+        source_row = _quarantine_source_row(_row_mapping(raw.iloc[position]))
+        failed_hard_checks = [
+            check
+            for check in assessment.checks
+            if check.check_result == "fail" and check.severity == "hard"
+        ]
+        for check in failed_hard_checks:
+            quarantine_records.append(
+                build_quarantine_record(
+                    record_type=RecordType.FIGHT_TOTAL,
+                    record_key=assessment.grain_key,
+                    check=check.to_contract_record(),
+                    propagation_target=assessment.propagation_target
+                    or PROPAGATION_TARGET_FIGHT_TOTAL,
+                    observed=assessment.observed_values,
+                    detail=check.message or "",
+                    source_row=source_row,
+                )
             )
-        )
 
     return FightTotalsValidationResult(
         raw=raw,
@@ -2476,33 +2472,30 @@ def validate_fight_totals(fight_totals: pd.DataFrame) -> FightTotalsValidationRe
 def quarantine_records_to_frame(
     records: Sequence[QuarantineRecord],
 ) -> pd.DataFrame:
-    """Flatten quarantine records into a tabular artifact."""
+    """Flatten quarantine records into the shared normative schema."""
 
-    rows = [record.to_dict() for record in records]
-    columns = [
-        "record_type",
-        "grain_key",
-        "source_key",
-        "provenance",
-        "record_state",
-        "check_result",
-        "severity",
-        "failed_check_codes",
-        "failed_checks",
-        "observed_values",
-        "propagation_target",
-        "propagation_targets",
-        "source_index",
-    ]
+    rows = [record.to_row() for record in records]
     if not rows:
-        return pd.DataFrame({column: pd.Series(dtype=object) for column in columns})
-    return pd.DataFrame(rows, columns=columns)
+        return pd.DataFrame(
+            {column: pd.Series(dtype=object) for column in QUARANTINE_COLUMNS}
+        )
+    return pd.DataFrame(rows, columns=list(QUARANTINE_COLUMNS))
 
 
 def checks_to_frame(checks: Sequence[FightTotalCheck]) -> pd.DataFrame:
     """Flatten check results into a tabular artifact."""
 
-    rows = [check.to_dict() for check in checks]
+    rows = [
+        {
+            "check_code": check.check_code,
+            "check_result": check.check_result,
+            "severity": check.severity,
+            "reason": check.reason,
+            "observed_values": _json_safe(dict(check.observed_values)),
+            "message": check.message,
+        }
+        for check in checks
+    ]
     columns = [
         "check_code",
         "check_result",
@@ -2512,5 +2505,7 @@ def checks_to_frame(checks: Sequence[FightTotalCheck]) -> pd.DataFrame:
         "message",
     ]
     if not rows:
-        return pd.DataFrame({column: pd.Series(dtype=object) for column in columns})
+        return pd.DataFrame(
+            {column: pd.Series(dtype=object) for column in columns}
+        )
     return pd.DataFrame(rows, columns=columns)

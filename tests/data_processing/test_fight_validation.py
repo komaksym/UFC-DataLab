@@ -2,12 +2,23 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
 import pandas as pd  # type: ignore[import-untyped]
 import pytest
 
+from src.data_processing.fidelity_contract import (
+    CHECK_DEFINITIONS,
+    QUARANTINE_COLUMNS,
+    CheckRecord,
+    PropagationTarget,
+    Severity,
+    aggregate_record_state,
+    check_severity,
+    deserialize_checks,
+)
 from src.data_processing.fight_validation import (
     CANONICAL_OUTCOMES,
     CHECK_RESULTS,
@@ -181,42 +192,42 @@ def test_valid_row_is_valid_and_emits_well_formed_checks() -> None:
         "EVENT_ID_REQUIRED",
         "RED_FIGHTER_ID_REQUIRED",
         "BLUE_FIGHTER_ID_REQUIRED",
-        "CORNER_IDS_DISTINCT",
+        "FIGHTER_IDS_DISTINCT",
         "FIGHTER_NAMES_REQUIRED",
         "EVENT_DATE_REQUIRED",
         "FIGHT_ID_CONFLICT",
-        "FIGHT_OUTCOME_CANONICAL",
-        "RESULT_MARKERS_VALID",
-        "RESULT_OUTCOME_CONSISTENT",
+        "FIGHT_OUTCOME_SUPPORTED",
+        "RESULT_MARKER_SUPPORTED",
+        "FIGHT_OUTCOME_CONSISTENT",
         "METHOD_PRESENT",
-        "METHOD_OUTCOME_COMPATIBLE",
+        "METHOD_OUTCOME_CONSISTENT",
         "FIGHT_TOTAL_METRIC_PRESENT",
         "RATIO_SYNTAX_VALID",
         "COUNT_INTEGER_VALID",
-        "NON_NEGATIVE_VALUES",
+        "VALUE_NON_NEGATIVE",
         "LANDED_LE_ATTEMPTED",
-        "SIG_STR_TARGET_DECOMPOSITION",
-        "SIG_STR_POSITION_DECOMPOSITION",
+        "SIG_STR_TARGET_RECONCILIATION",
+        "SIG_STR_POSITION_RECONCILIATION",
         "CONTROL_TIME_VALID",
         "CONTROL_TIME_WITHIN_DURATION",
         "PERCENTAGE_PARSEABLE",
-        "PERCENTAGE_RANGE",
-        "PERCENTAGE_RECOMPUTATION",
+        "PERCENTAGE_IN_RANGE",
+        "PERCENTAGE_MATCHES_COUNTS",
         "ZERO_DENOMINATOR_PERCENTAGE",
         "FINISH_ROUND_PRESENT",
         "FINISH_ROUND_VALID",
         "ELAPSED_TIME_PRESENT",
         "ELAPSED_TIME_VALID",
-        "SCHEDULE_FORMAT_VALID",
-        "FINISH_ROUND_WITHIN_SCHEDULE",
+        "SCHEDULED_ROUNDS_AVAILABLE",
+        "ROUND_WITHIN_SCHEDULE",
         "ELAPSED_TIME_WITHIN_ROUND",
         "DECISION_FINISH_ROUND",
     ):
         assert checks[passing_code].check_result == "pass"
     assert checks["LEGACY_FALLBACK_KEY_REQUIRED"].check_result == "not_checked"
     assert checks["LEGACY_FALLBACK_KEY_REQUIRED"].reason == "not_applicable"
-    assert checks["LEGACY_FALLBACK_USED"].check_result == "not_checked"
-    assert checks["LEGACY_FALLBACK_USED"].reason == "not_applicable"
+    assert checks["IDENTITY_LEGACY_FALLBACK"].check_result == "not_checked"
+    assert checks["IDENTITY_LEGACY_FALLBACK"].reason == "not_applicable"
 
     # Legitimate zero-denominator placeholder is preserved, not imputed.
     metric_present = checks["FIGHT_TOTAL_METRIC_PRESENT"]
@@ -370,10 +381,10 @@ def test_zero_activity_placeholders_are_preserved_without_imputation(
         "blue_fighter_TD_pct",
     ):
         assert observed[field_name]["percentage_state"] == expected_state
-    assert checks["PERCENTAGE_RECOMPUTATION"].check_result == "not_checked"
-    assert checks["PERCENTAGE_RECOMPUTATION"].reason == "not_applicable"
-    assert checks["SIG_STR_TARGET_DECOMPOSITION"].check_result == "pass"
-    assert checks["SIG_STR_POSITION_DECOMPOSITION"].check_result == "pass"
+    assert checks["PERCENTAGE_MATCHES_COUNTS"].check_result == "not_checked"
+    assert checks["PERCENTAGE_MATCHES_COUNTS"].reason == "not_applicable"
+    assert checks["SIG_STR_TARGET_RECONCILIATION"].check_result == "pass"
+    assert checks["SIG_STR_POSITION_RECONCILIATION"].check_result == "pass"
     assert checks["CONTROL_TIME_WITHIN_DURATION"].check_result == "pass"
     assert result.trusted_all_bouts.loc[0, "red_fighter_sig_str_pct"] == (
         percentage_value
@@ -390,7 +401,7 @@ def test_zero_denominator_nonzero_percentage_quarantines() -> None:
     assert "ZERO_DENOMINATOR_PERCENTAGE" in assessment.hard_failure_codes
     assert result.trusted_all_bouts.empty
     quarantine = result.quarantine_records[0]
-    assert quarantine.observed_values["red_fighter_TD_pct"] == "50"
+    assert json.loads(quarantine.observed_json)["red_fighter_TD_pct"] == "50"
     zero_denom = check_map(assessment)["ZERO_DENOMINATOR_PERCENTAGE"]
     assert zero_denom.check_result == "fail"
     assert zero_denom.observed_values["red_fighter_TD_pct"]["expected_percentage"] == 0
@@ -422,13 +433,13 @@ def test_legacy_fallback_row_is_warning_and_uses_legacy_key() -> None:
 
     assessment = result.assessments[0]
     assert assessment.record_state == "warning"
-    assert assessment.failed_check_codes == ("LEGACY_FALLBACK_USED",)
+    assert assessment.failed_check_codes == ("IDENTITY_LEGACY_FALLBACK",)
     assert assessment.hard_failure_codes == ()
     assert assessment.propagation_target is None
     assert assessment.propagation_targets == ()
     assert assessment.grain_key == (
-        "legacy:RED FIGHTER|BLUE FIGHTER|01/01/2026|UFC Test|"
-        "Decision - Unanimous|3|5:00"
+        "legacy:RED FIGHTER|BLUE FIGHTER|01/01/2026|UFC TEST|"
+        "DECISION - UNANIMOUS|3|5:00"
     )
     assert assessment.source_key["fight_id"] is None
     assert assessment.source_key["identity_status"] == "legacy_fallback"
@@ -445,13 +456,13 @@ def test_legacy_fallback_row_is_warning_and_uses_legacy_key() -> None:
         "EVENT_ID_REQUIRED",
         "RED_FIGHTER_ID_REQUIRED",
         "BLUE_FIGHTER_ID_REQUIRED",
-        "CORNER_IDS_DISTINCT",
+        "FIGHTER_IDS_DISTINCT",
         "FIGHT_ID_CONFLICT",
     ):
         assert checks[code].check_result == "not_checked"
         assert checks[code].reason == "not_applicable"
-    assert checks["LEGACY_FALLBACK_USED"].check_result == "fail"
-    assert checks["LEGACY_FALLBACK_USED"].severity == "warning"
+    assert checks["IDENTITY_LEGACY_FALLBACK"].check_result == "fail"
+    assert checks["IDENTITY_LEGACY_FALLBACK"].severity == "warning"
     assert checks["LEGACY_FALLBACK_KEY_REQUIRED"].check_result == "pass"
 
 
@@ -482,7 +493,7 @@ def test_legacy_fallback_row_missing_fallback_key_field_quarantines() -> None:
         ({"blue_fighter_id": None}, "BLUE_FIGHTER_ID_REQUIRED"),
         (
             {"blue_fighter_id": "red-001"},
-            "CORNER_IDS_DISTINCT",
+            "FIGHTER_IDS_DISTINCT",
         ),
         ({"red_fighter_name": None}, "FIGHTER_NAMES_REQUIRED"),
         ({"event_date": None}, "EVENT_DATE_REQUIRED"),
@@ -506,18 +517,20 @@ def test_missing_or_invalid_identity_fields_quarantine(
     assert assessment.record_state == "quarantined"
     assert expected_code in assessment.hard_failure_codes
     assert result.trusted_all_bouts.empty
-    assert len(result.quarantine_records) == 1
-    record = result.quarantine_records[0]
-    assert record.record_state == "quarantined"
-    assert record.record_type == "fight_total"
-    assert record.severity == "hard"
-    assert record.check_result == "fail"
-    assert expected_code in record.failed_check_codes
+    assert result.quarantine_records
+    assert {record.check_code for record in result.quarantine_records} == set(
+        assessment.hard_failure_codes
+    )
+    for record in result.quarantine_records:
+        assert record.record_type == "fight_total"
+        assert record.severity == "hard"
+        assert record.check_result == "fail"
+        assert record.propagation_target == PROPAGATION_TARGET_IDENTITY
+    assert set(record.check_code for record in result.quarantine_records) & IDENTITY_OR_OUTCOME_CODES
     assert assessment.propagation_target == PROPAGATION_TARGET_IDENTITY
     assert assessment.propagation_targets == PROPAGATION_TARGETS_IDENTITY
     assert "dependent_round_sets" in assessment.propagation_targets
     assert "certified_per_round" in assessment.propagation_targets
-    assert set(record.failed_check_codes) & IDENTITY_OR_OUTCOME_CODES
 
 
 def test_missing_fight_id_without_legacy_status_is_hard_identity_failure() -> None:
@@ -556,8 +569,9 @@ def test_malformed_values_quarantine_without_clipping(
     assert expected_code in assessment.hard_failure_codes
     assert result.trusted_all_bouts.empty
     quarantine = result.quarantine_records[0]
+    observed = json.loads(quarantine.observed_json)
     for key, value in overrides.items():
-        assert quarantine.observed_values[key] == value
+        assert observed[key] == value
     assert assessment.propagation_target == PROPAGATION_TARGET_FIGHT_TOTAL
     assert assessment.propagation_targets == PROPAGATION_TARGETS_FIGHT_TOTAL
     assert "dependent_round_sets" not in assessment.propagation_targets
@@ -569,11 +583,11 @@ def test_malformed_ratio_keeps_dependent_checks_not_checked_with_reasons() -> No
     checks = check_map(assessment)
 
     for code in (
-        "NON_NEGATIVE_VALUES",
+        "VALUE_NON_NEGATIVE",
         "LANDED_LE_ATTEMPTED",
-        "SIG_STR_TARGET_DECOMPOSITION",
-        "SIG_STR_POSITION_DECOMPOSITION",
-        "PERCENTAGE_RECOMPUTATION",
+        "SIG_STR_TARGET_RECONCILIATION",
+        "SIG_STR_POSITION_RECONCILIATION",
+        "PERCENTAGE_MATCHES_COUNTS",
     ):
         assert checks[code].check_result == "not_checked"
         assert checks[code].reason == "evidence_unavailable"
@@ -591,14 +605,14 @@ def test_malformed_ratio_keeps_dependent_checks_not_checked_with_reasons() -> No
     [
         ({"red_fighter_sig_str": "11 of 10"}, "LANDED_LE_ATTEMPTED"),
         ({"red_fighter_sig_str_head": "7 of 5"}, "LANDED_LE_ATTEMPTED"),
-        ({"red_fighter_KD": "-1"}, "NON_NEGATIVE_VALUES"),
-        ({"red_fighter_sig_str": "-1 of 5"}, "NON_NEGATIVE_VALUES"),
-        ({"red_fighter_sig_str_pct": "-5"}, "PERCENTAGE_RANGE"),
-        ({"red_fighter_sig_str_pct": "-5"}, "NON_NEGATIVE_VALUES"),
-        ({"red_fighter_sig_str_pct": "150"}, "PERCENTAGE_RANGE"),
-        ({"red_fighter_sig_str_pct": "51"}, "PERCENTAGE_RECOMPUTATION"),
+        ({"red_fighter_KD": "-1"}, "VALUE_NON_NEGATIVE"),
+        ({"red_fighter_sig_str": "-1 of 5"}, "VALUE_NON_NEGATIVE"),
+        ({"red_fighter_sig_str_pct": "-5"}, "PERCENTAGE_IN_RANGE"),
+        ({"red_fighter_sig_str_pct": "-5"}, "VALUE_NON_NEGATIVE"),
+        ({"red_fighter_sig_str_pct": "150"}, "PERCENTAGE_IN_RANGE"),
+        ({"red_fighter_sig_str_pct": "51"}, "PERCENTAGE_MATCHES_COUNTS"),
         ({"red_fighter_KD": "1.5"}, "COUNT_INTEGER_VALID"),
-        ({"red_fighter_sub_att": "-2"}, "NON_NEGATIVE_VALUES"),
+        ({"red_fighter_sub_att": "-2"}, "VALUE_NON_NEGATIVE"),
         ({"red_fighter_rev": "2.0"}, "COUNT_INTEGER_VALID"),
     ],
 )
@@ -632,14 +646,14 @@ def test_percentage_recomputation_uses_floor_source_rule() -> None:
     )
     valid_assessment = assess(valid_floor)
     assert valid_assessment.record_state == "valid"
-    assert check_map(valid_assessment)["PERCENTAGE_RECOMPUTATION"].check_result == "pass"
+    assert check_map(valid_assessment)["PERCENTAGE_MATCHES_COUNTS"].check_result == "pass"
 
     rounded_up = dict(valid_floor)
     rounded_up["red_fighter_sig_str_pct"] = "63"
     rounded_assessment = assess(rounded_up)
     assert rounded_assessment.record_state == "quarantined"
-    assert "PERCENTAGE_RECOMPUTATION" in rounded_assessment.hard_failure_codes
-    recomputation = check_map(rounded_assessment)["PERCENTAGE_RECOMPUTATION"]
+    assert "PERCENTAGE_MATCHES_COUNTS" in rounded_assessment.hard_failure_codes
+    recomputation = check_map(rounded_assessment)["PERCENTAGE_MATCHES_COUNTS"]
     assert recomputation.observed_values["red_fighter_sig_str_pct"]["expected"] == 62
 
 
@@ -665,8 +679,8 @@ def test_source_exception_above_floor_is_quarantined() -> None:
     assessment = assess(row)
 
     assert assessment.record_state == "quarantined"
-    assert "PERCENTAGE_RECOMPUTATION" in assessment.hard_failure_codes
-    observed = check_map(assessment)["PERCENTAGE_RECOMPUTATION"].observed_values
+    assert "PERCENTAGE_MATCHES_COUNTS" in assessment.hard_failure_codes
+    observed = check_map(assessment)["PERCENTAGE_MATCHES_COUNTS"].observed_values
     assert observed["red_fighter_sig_str_pct"] == {
         "observed": "49",
         "expected": 48,
@@ -686,8 +700,8 @@ def test_breakdown_decomposition_mismatches_fail_hard() -> None:
     )
     target_assessment = assess(target_bad)
     assert target_assessment.record_state == "quarantined"
-    assert "SIG_STR_TARGET_DECOMPOSITION" in target_assessment.hard_failure_codes
-    assert "SIG_STR_POSITION_DECOMPOSITION" not in target_assessment.hard_failure_codes
+    assert "SIG_STR_TARGET_RECONCILIATION" in target_assessment.hard_failure_codes
+    assert "SIG_STR_POSITION_RECONCILIATION" not in target_assessment.hard_failure_codes
 
     position_bad = make_row(
         red_fighter_sig_str_distance="6 of 10",
@@ -699,9 +713,9 @@ def test_breakdown_decomposition_mismatches_fail_hard() -> None:
     )
     position_assessment = assess(position_bad)
     assert position_assessment.record_state == "quarantined"
-    assert "SIG_STR_POSITION_DECOMPOSITION" in position_assessment.hard_failure_codes
+    assert "SIG_STR_POSITION_RECONCILIATION" in position_assessment.hard_failure_codes
     assert (
-        "SIG_STR_TARGET_DECOMPOSITION"
+        "SIG_STR_TARGET_RECONCILIATION"
         not in position_assessment.hard_failure_codes
     )
 
@@ -713,7 +727,7 @@ def test_breakdown_decomposition_mismatches_fail_hard() -> None:
         ({"time": "5:01"}, "ELAPSED_TIME_WITHIN_ROUND"),
         (
             {"round": "4", "time": "5:00"},
-            "FINISH_ROUND_WITHIN_SCHEDULE",
+            "ROUND_WITHIN_SCHEDULE",
         ),
         ({"round": "0"}, "FINISH_ROUND_VALID"),
     ],
@@ -736,37 +750,37 @@ def test_control_elapsed_and_schedule_bounds_fail_hard(
                 "red_fighter_result": "L",
                 "blue_fighter_result": "W",
             },
-            "RESULT_OUTCOME_CONSISTENT",
+            "FIGHT_OUTCOME_CONSISTENT",
             None,
         ),
         (
             {"fight_outcome": "decision"},
-            "FIGHT_OUTCOME_CANONICAL",
-            "RESULT_OUTCOME_CONSISTENT",
+            "FIGHT_OUTCOME_SUPPORTED",
+            "FIGHT_OUTCOME_CONSISTENT",
         ),
         (
             {
                 "red_fighter_result": "W",
                 "blue_fighter_result": "W",
             },
-            "RESULT_MARKERS_VALID",
-            "RESULT_OUTCOME_CONSISTENT",
+            "RESULT_MARKER_SUPPORTED",
+            "FIGHT_OUTCOME_CONSISTENT",
         ),
         (
             {
                 "red_fighter_result": "XYZ",
                 "blue_fighter_result": "L",
             },
-            "RESULT_MARKERS_VALID",
-            "RESULT_OUTCOME_CONSISTENT",
+            "RESULT_MARKER_SUPPORTED",
+            "FIGHT_OUTCOME_CONSISTENT",
         ),
         (
             {
                 "red_fighter_result": None,
                 "blue_fighter_result": "L",
             },
-            "RESULT_MARKERS_VALID",
-            "RESULT_OUTCOME_CONSISTENT",
+            "RESULT_MARKER_SUPPORTED",
+            "FIGHT_OUTCOME_CONSISTENT",
         ),
     ],
 )
@@ -788,8 +802,9 @@ def test_conflicting_or_unsupported_outcomes_quarantine(
     assert "dependent_round_sets" in assessment.propagation_targets
     assert result.trusted_all_bouts.empty
     quarantine = result.quarantine_records[0]
+    observed = json.loads(quarantine.observed_json)
     for key in overrides:
-        assert key in quarantine.observed_values
+        assert key in observed
 
 
 @pytest.mark.parametrize(
@@ -812,8 +827,8 @@ def test_unavailable_schedule_warns_with_not_checked_reasons(
 
     checks = check_map(assessment)
     for code in (
-        "SCHEDULE_FORMAT_VALID",
-        "FINISH_ROUND_WITHIN_SCHEDULE",
+        "SCHEDULED_ROUNDS_AVAILABLE",
+        "ROUND_WITHIN_SCHEDULE",
         "ELAPSED_TIME_WITHIN_ROUND",
         "CONTROL_TIME_WITHIN_DURATION",
         "DECISION_FINISH_ROUND",
@@ -874,7 +889,7 @@ def test_schedule_overtime_and_decision_finish_round_rules(
     checks = check_map(assessment)
 
     assert assessment.record_state == expected_state
-    assert checks["FINISH_ROUND_WITHIN_SCHEDULE"].check_result == "pass"
+    assert checks["ROUND_WITHIN_SCHEDULE"].check_result == "pass"
     if overrides.get("method") == "KO/TKO":
         assert checks["DECISION_FINISH_ROUND"].check_result == "not_checked"
         assert checks["DECISION_FINISH_ROUND"].reason == "not_applicable"
@@ -904,13 +919,13 @@ def test_method_outcome_compatibility_warns_without_quarantine(
     assessment = assess(make_row(**overrides))
     checks = check_map(assessment)
 
-    assert checks["METHOD_OUTCOME_COMPATIBLE"].check_result == expected_compat_result
+    assert checks["METHOD_OUTCOME_CONSISTENT"].check_result == expected_compat_result
     if expected_compat_result == "fail":
         assert assessment.record_state == "warning"
-        assert "METHOD_OUTCOME_COMPATIBLE" in assessment.warning_failure_codes
+        assert "METHOD_OUTCOME_CONSISTENT" in assessment.warning_failure_codes
     else:
         assert assessment.record_state in {"valid", "warning"}
-        assert "METHOD_OUTCOME_COMPATIBLE" not in assessment.failed_check_codes
+        assert "METHOD_OUTCOME_CONSISTENT" not in assessment.failed_check_codes
     assert assessment.hard_failure_codes == ()
 
 
@@ -923,8 +938,8 @@ def test_missing_method_is_warning_and_not_quarantined() -> None:
     checks = check_map(assessment)
     assert checks["METHOD_PRESENT"].check_result == "fail"
     assert checks["METHOD_PRESENT"].severity == "warning"
-    assert checks["METHOD_OUTCOME_COMPATIBLE"].check_result == "not_checked"
-    assert checks["METHOD_OUTCOME_COMPATIBLE"].reason == "evidence_unavailable"
+    assert checks["METHOD_OUTCOME_CONSISTENT"].check_result == "not_checked"
+    assert checks["METHOD_OUTCOME_CONSISTENT"].reason == "evidence_unavailable"
     assert checks["DECISION_FINISH_ROUND"].check_result == "not_checked"
     assert checks["DECISION_FINISH_ROUND"].reason == "evidence_unavailable"
     assert result.counts["trusted_count"] == 1
@@ -991,7 +1006,7 @@ def test_control_time_placeholder_marks_dependent_checks_not_checked() -> None:
     for code in (
         "CONTROL_TIME_VALID",
         "CONTROL_TIME_WITHIN_DURATION",
-        "NON_NEGATIVE_VALUES",
+        "VALUE_NON_NEGATIVE",
     ):
         assert checks[code].check_result == "not_checked"
         assert checks[code].reason == "evidence_unavailable"
@@ -1050,16 +1065,18 @@ def test_conflicting_duplicate_stable_ids_quarantine_every_version() -> None:
         assert assessment.propagation_target == PROPAGATION_TARGET_IDENTITY
         assert assessment.grain_key == "fight-dupe"
     for record in result.quarantine_records:
-        assert record.grain_key == "fight-dupe"
-        assert "FIGHT_ID_CONFLICT" in record.failed_check_codes
+        assert record.record_key == "fight-dupe"
+        assert record.check_code == "FIGHT_ID_CONFLICT"
+        assert record.severity == "hard"
+        assert record.check_result == "fail"
         assert record.propagation_target == PROPAGATION_TARGET_IDENTITY
-        assert "dependent_round_sets" in record.propagation_targets
     assert {
-        record.observed_values["fight_outcome"]
+        json.loads(record.observed_json)["fight_outcome"]
         for record in result.quarantine_records
     } == {"red_win", "blue_win"}
     assert {
-        record.observed_values["method"] for record in result.quarantine_records
+        json.loads(record.observed_json)["method"]
+        for record in result.quarantine_records
     } == {"Decision - Unanimous", "KO/TKO"}
 
 
@@ -1108,6 +1125,15 @@ def test_round_status_and_missing_round_table_integration() -> None:
     assert explicit_unavailable.record_state == "warning"
     assert "ROUND_TABLE_MISSING" in explicit_unavailable.warning_failure_codes
 
+    explicit_unavailable_with_flag = assess(
+        make_row(
+            round_reconciliation_status="unavailable",
+            round_table_available=True,
+        )
+    )
+    assert explicit_unavailable_with_flag.record_state == "warning"
+    assert "ROUND_TABLE_MISSING" in explicit_unavailable_with_flag.warning_failure_codes
+
     available = assess(
         make_row(
             round_table_available=True,
@@ -1122,72 +1148,50 @@ def test_quarantine_record_structure_and_flattening() -> None:
     row = make_row(event_id=None, red_fighter_KD="-1")
     result = validate_fight_totals(frame(row))
 
-    assert len(result.quarantine_records) == 1
-    record = result.quarantine_records[0]
-    assert isinstance(record, QuarantineRecord)
-    assert record.record_type == "fight_total"
-    assert record.grain_key == "fight-001"
-    assert record.key == "fight-001"
-    assert record.record_state == "quarantined"
-    assert record.check_result == "fail"
-    assert record.severity == "hard"
-    assert "EVENT_ID_REQUIRED" in record.failed_check_codes
-    assert "NON_NEGATIVE_VALUES" in record.failed_check_codes
-    assert record.failed_check_codes == tuple(
-        check.check_code for check in record.failed_checks
+    assert len(result.quarantine_records) == 2
+    assert {record.check_code for record in result.quarantine_records} == {
+        "EVENT_ID_REQUIRED",
+        "VALUE_NON_NEGATIVE",
+    }
+    for record in result.quarantine_records:
+        assert isinstance(record, QuarantineRecord)
+        assert record.record_type == "fight_total"
+        assert record.record_key == "fight-001"
+        assert record.check_result == "fail"
+        assert record.severity == "hard"
+        assert record.propagation_target == PROPAGATION_TARGET_IDENTITY
+        assert record.fight_id == "fight-001"
+        assert record.event_id == ""
+        assert record.red_fighter_id == "red-001"
+        assert record.blue_fighter_id == "blue-001"
+        assert record.source_provider == "ufcstats"
+        assert record.fight_url == row["fight_url"]
+        assert record.event_url == row["event_url"]
+        assert record.red_fighter_url == row["red_fighter_url"]
+        assert record.blue_fighter_url == row["blue_fighter_url"]
+        assert record.red_corner == "red"
+        assert record.blue_corner == "blue"
+        observed = json.loads(record.observed_json)
+        assert observed["event_id"] is None
+        assert observed["red_fighter_KD"] == "-1"
+        assert observed["red_fighter_sig_str"] == "10 of 20"
+        assert list(record.to_row().keys()) == list(QUARANTINE_COLUMNS)
+        assert check_severity(record.check_code) == Severity.HARD
+
+    quarantine_frame = quarantine_records_to_frame(
+        result.quarantine_records
     )
-    assert all(
-        isinstance(check, FightTotalCheck) for check in record.failed_checks
-    )
-    assert all(check.check_result == "fail" for check in record.failed_checks)
-    for check in record.failed_checks:
-        assert check.check_code in CHECK_SEVERITIES
-        assert check.severity in SEVERITIES
-        assert isinstance(check.observed_values, dict)
+    assert quarantine_frame.columns.tolist() == list(QUARANTINE_COLUMNS)
+    assert len(quarantine_frame) == 2
+    assert set(quarantine_frame["record_key"]) == {"fight-001"}
+    assert set(quarantine_frame["severity"]) == {"hard"}
+    assert set(quarantine_frame["check_code"]) == {
+        "EVENT_ID_REQUIRED",
+        "VALUE_NON_NEGATIVE",
+    }
 
-    assert record.source_key["fight_id"] == "fight-001"
-    assert record.source_key["event_id"] is None
-    assert record.source_key["identity_status"] == "stable"
-    assert record.provenance["source"] == "ufcstats"
-    assert record.provenance["fight_url"] == row["fight_url"]
-    assert record.provenance["red_fighter_name"] == "RED FIGHTER"
-    assert record.observed_values["event_id"] is None
-    assert record.observed_values["red_fighter_KD"] == "-1"
-    assert record.observed_values["red_fighter_sig_str"] == "10 of 20"
-    assert record.propagation_target == PROPAGATION_TARGET_IDENTITY
-    assert record.propagation_targets == PROPAGATION_TARGETS_IDENTITY
-
-    as_dict = record.to_dict()
-    assert as_dict["record_type"] == "fight_total"
-    assert as_dict["grain_key"] == "fight-001"
-    assert as_dict["failed_check_codes"]
-    assert as_dict["severity"] == "hard"
-    assert as_dict["check_result"] == "fail"
-    assert as_dict["propagation_target"] == PROPAGATION_TARGET_IDENTITY
-    assert isinstance(as_dict["failed_checks"], list)
-    assert as_dict["observed_values"]["red_fighter_KD"] == "-1"
-
-    quarantine_frame = quarantine_records_to_frame([record])
-    assert quarantine_frame.columns.tolist() == [
-        "record_type",
-        "grain_key",
-        "source_key",
-        "provenance",
-        "record_state",
-        "check_result",
-        "severity",
-        "failed_check_codes",
-        "failed_checks",
-        "observed_values",
-        "propagation_target",
-        "propagation_targets",
-        "source_index",
-    ]
-    assert len(quarantine_frame) == 1
-    assert quarantine_frame.loc[0, "grain_key"] == "fight-001"
-    assert quarantine_frame.loc[0, "severity"] == "hard"
-
-    checks_frame = checks_to_frame(record.failed_checks)
+    assessment = result.assessments[0]
+    checks_frame = checks_to_frame(assessment.checks)
     assert checks_frame.columns.tolist() == [
         "check_code",
         "check_result",
@@ -1196,17 +1200,18 @@ def test_quarantine_record_structure_and_flattening() -> None:
         "observed_values",
         "message",
     ]
-    assert len(checks_frame) == len(record.failed_checks)
+    assert len(checks_frame) == len(assessment.checks)
 
 
 def test_metric_only_hard_failure_propagation_target_excludes_round_sets() -> None:
     result = validate_fight_totals(frame(make_row(red_fighter_KD="-1")))
     record = result.quarantine_records[0]
+    assessment = result.assessments[0]
 
     assert record.propagation_target == PROPAGATION_TARGET_FIGHT_TOTAL
-    assert record.propagation_targets == PROPAGATION_TARGETS_FIGHT_TOTAL
-    assert "dependent_round_sets" not in record.propagation_targets
-    assert "certified_per_round" not in record.propagation_targets
+    assert assessment.propagation_targets == PROPAGATION_TARGETS_FIGHT_TOTAL
+    assert "dependent_round_sets" not in assessment.propagation_targets
+    assert "certified_per_round" not in assessment.propagation_targets
 
 
 def test_validate_fight_total_single_record_matches_batch() -> None:
@@ -1285,9 +1290,8 @@ def test_invariant_checks_hold_across_mixed_fixture_frame() -> None:
     assert counts["annotated_count"] == counts["trusted_count"] + counts[
         "quarantined_count"
     ]
-    assert counts["quarantine_record_count"] == counts["quarantined_count"] == len(
-        result.quarantine_records
-    )
+    assert counts["quarantine_record_count"] == len(result.quarantine_records)
+    assert counts["quarantine_record_count"] >= counts["quarantined_count"]
     assert result.counts["coalesced_identical_duplicates"] == 1
 
     for assessment in result.assessments:
@@ -1387,3 +1391,225 @@ def test_tracked_legacy_rows_smoke_without_identity_columns() -> None:
         assert assessment.record_state in {"valid", "warning"}
         for check in assessment.checks:
             assert check.check_code in CHECK_SEVERITIES
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_code", "expected_bucket"),
+    [
+        ("incomplete", "ROUND_SET_INCOMPLETE", "warning"),
+        ("invalid", "ROUND_SET_INVALID", "warning"),
+        ("unavailable", "ROUND_TABLE_MISSING", "warning"),
+        (
+            "reconciled_with_not_checked",
+            "ROUND_RECONCILIATION_NOT_CHECKED",
+            "not_checked",
+        ),
+    ],
+)
+def test_explicit_round_status_propagates_warning_state(
+    status: str, expected_code: str, expected_bucket: str
+) -> None:
+    assessment = assess(make_row(round_reconciliation_status=status))
+
+    assert assessment.round_reconciliation_status == status
+    assert assessment.record_state == "warning"
+    assert assessment.hard_failure_codes == ()
+    assert assessment.warning_failure_codes or assessment.not_checked_codes
+    assert assessment.propagation_target is None
+    checks = check_map(assessment)
+    if expected_bucket == "warning":
+        assert expected_code in assessment.warning_failure_codes
+        assert checks[expected_code].check_result == "fail"
+    else:
+        assert expected_code in assessment.not_checked_codes
+        assert checks[expected_code].check_result == "not_checked"
+        assert checks[expected_code].reason == "evidence_unavailable"
+
+
+def test_explicit_round_status_mismatch_quarantines_fight_total_symmetrically() -> None:
+    assessment = assess(make_row(round_reconciliation_status="mismatch"))
+
+    assert assessment.round_reconciliation_status == "mismatch"
+    assert assessment.record_state == "quarantined"
+    assert "ROUND_TOTAL_RECONCILIATION" in assessment.hard_failure_codes
+    check = check_map(assessment)["ROUND_TOTAL_RECONCILIATION"]
+    assert check.check_result == "fail"
+    assert check.severity == "hard"
+    assert assessment.propagation_target == (
+        PropagationTarget.FIGHT_TOTAL_AND_ROUND_SET.value
+    )
+    assert "dependent_round_sets" in assessment.propagation_targets
+    assert "certified_per_round" in assessment.propagation_targets
+
+
+@pytest.mark.parametrize("placeholder", ["nan", "None", "null", "<NA>"])
+@pytest.mark.parametrize(
+    ("field_name", "expected_code"),
+    [
+        ("fight_id", "FIGHT_ID_REQUIRED"),
+        ("event_id", "EVENT_ID_REQUIRED"),
+        ("red_fighter_id", "RED_FIGHTER_ID_REQUIRED"),
+        ("blue_fighter_id", "BLUE_FIGHTER_ID_REQUIRED"),
+    ],
+)
+def test_placeholder_string_ids_are_rejected(
+    field_name: str, expected_code: str, placeholder: str
+) -> None:
+    assessment = assess(make_row(**{field_name: placeholder}))
+
+    assert assessment.record_state == "quarantined"
+    assert expected_code in assessment.hard_failure_codes
+    assert assessment.identity_status == "invalid"
+
+
+def test_quarantine_record_preserves_explicit_contract_provenance() -> None:
+    row = make_row(
+        red_fighter_KD="-1",
+        source_provider="ufcstats",
+        red_corner="red",
+        blue_corner="blue",
+        fight_url="http://ufcstats.com/fight-details/explicit",
+        event_url="http://ufcstats.com/event-details/explicit",
+        red_fighter_url="http://ufcstats.com/fighter-details/explicit-red",
+        blue_fighter_url="http://ufcstats.com/fighter-details/explicit-blue",
+    )
+    result = validate_fight_totals(frame(row))
+
+    assert len(result.quarantine_records) == 1
+    record = result.quarantine_records[0]
+    assert record.to_row()["record_type"] == "fight_total"
+    assert record.to_row()["record_key"] == "fight-001"
+    assert record.to_row()["fight_id"] == "fight-001"
+    assert record.to_row()["event_id"] == "event-001"
+    assert record.to_row()["red_fighter_id"] == "red-001"
+    assert record.to_row()["blue_fighter_id"] == "blue-001"
+    assert record.to_row()["source_provider"] == "ufcstats"
+    assert record.to_row()["red_corner"] == "red"
+    assert record.to_row()["blue_corner"] == "blue"
+    assert record.to_row()["fight_url"].endswith("/explicit")
+    assert record.to_row()["event_url"].endswith("/explicit")
+    assert record.to_row()["red_fighter_url"].endswith("/explicit-red")
+    assert record.to_row()["blue_fighter_url"].endswith("/explicit-blue")
+    assert record.to_row()["check_code"] == "VALUE_NON_NEGATIVE"
+    assert record.to_row()["severity"] == "hard"
+    assert record.to_row()["check_result"] == "fail"
+
+
+def test_cross_module_contract_alignment_for_serialization_states_and_quarantine() -> None:
+    rows = [
+        make_row(fight_id="valid-1"),
+        make_row(
+            fight_id=None,
+            identity_status="legacy_fallback",
+            event_id=None,
+            red_fighter_id=None,
+            blue_fighter_id=None,
+        ),
+        make_row(fight_id="warn-schedule", time_format=None),
+        make_row(
+            fight_id="warn-placeholder",
+            red_fighter_ctrl="--",
+            blue_fighter_ctrl="--",
+        ),
+        make_row(
+            fight_id="warn-method",
+            method="KO/TKO",
+            fight_outcome="draw",
+            red_fighter_result="D",
+            blue_fighter_result="D",
+        ),
+        make_row(fight_id="mismatch", round_reconciliation_status="mismatch"),
+        make_row(fight_id="incomplete", round_reconciliation_status="incomplete"),
+        make_row(fight_id="invalid-round", round_reconciliation_status="invalid"),
+        make_row(fight_id="unavailable", round_reconciliation_status="unavailable"),
+        make_row(
+            fight_id="not-checked",
+            round_reconciliation_status="reconciled_with_not_checked",
+        ),
+        make_row(
+            fight_id="hard-metric",
+            red_fighter_sig_str="99 of 12",
+            red_fighter_sig_str_pct="150",
+        ),
+        make_row(fight_id="nan", red_fighter_id="None"),
+    ]
+    result = validate_fight_totals(frame(*rows))
+
+    assert result.counts["trusted_count"] + result.counts["quarantined_count"] == len(
+        result.assessments
+    )
+    valid_targets = {target.value for target in PropagationTarget}
+    for assessment in result.assessments:
+        assert assessment.identity_status in {"stable", "legacy_fallback", "invalid"}
+        assert assessment.record_state in RECORD_STATES
+        for check in assessment.checks:
+            assert check.check_code in CHECK_DEFINITIONS
+            assert check.severity == check_severity(check.check_code).value
+        parsed = deserialize_checks(assessment.check_results)
+        assert [record.code for record in parsed] == [
+            check.check_code for check in assessment.checks
+        ]
+        assert [record.result for record in parsed] == [
+            check.check_result for check in assessment.checks
+        ]
+        assert [record.severity for record in parsed] == [
+            check.severity for check in assessment.checks
+        ]
+        for parsed_check, check in zip(parsed, assessment.checks):
+            if check.check_result == "not_checked":
+                assert parsed_check.reason == check.reason
+        assert assessment.record_state == aggregate_record_state(parsed).value
+        if assessment.record_state == "valid":
+            assert all(
+                not (
+                    check.check_result == "not_checked"
+                    and check.reason != "not_applicable"
+                )
+                for check in assessment.checks
+            )
+        if assessment.record_state == "warning":
+            assert assessment.hard_failure_codes == ()
+            assert assessment.warning_failure_codes or any(
+                check.check_result == "not_checked"
+                and check.reason != "not_applicable"
+                for check in assessment.checks
+            )
+        if assessment.record_state == "quarantined":
+            assert assessment.hard_failure_codes
+            assert assessment.propagation_target in valid_targets
+        elif assessment.propagation_target is not None:
+            pytest.fail("non-quarantined assessment must not have propagation target")
+
+    for column in QUALITY_COLUMNS:
+        assert column in result.annotated.columns
+        assert column in result.trusted_all_bouts.columns
+        assert column in result.quarantined.columns
+    assert set(result.annotated.columns) == set(result.raw.columns) | set(
+        QUALITY_COLUMNS
+    )
+    for payload in list(result.annotated["check_results"]) + list(
+        result.quarantined["check_results"]
+    ):
+        parsed_payload = deserialize_checks(payload)
+        assert parsed_payload
+        assert all(isinstance(item, CheckRecord) for item in parsed_payload)
+
+    quarantine_frame = quarantine_records_to_frame(result.quarantine_records)
+    assert quarantine_frame.columns.tolist() == list(QUARANTINE_COLUMNS)
+    assert not quarantine_frame.empty
+    grain_keys = {assessment.grain_key for assessment in result.assessments}
+    for record in result.quarantine_records:
+        row = record.to_row()
+        assert list(row.keys()) == list(QUARANTINE_COLUMNS)
+        assert row["record_type"] == "fight_total"
+        assert row["record_key"] in grain_keys
+        assert row["check_code"] in CHECK_DEFINITIONS
+        assert row["severity"] == check_severity(row["check_code"]).value
+        assert row["check_result"] == "fail"
+        assert row["severity"] == "hard"
+        assert json.loads(row["observed"])
+    assert set(quarantine_frame["check_code"]) <= set(CHECK_DEFINITIONS)
+    assert all(
+        check_severity(code).value == "hard"
+        for code in quarantine_frame["check_code"]
+    )
