@@ -1,4 +1,9 @@
 from pathlib import Path
+from typing import Final
+
+
+PARSER_VERSION: Final[str] = "scorecard-ocr-v1"
+MIN_TOKEN_CONFIDENCE: Final[float] = 0.80
 
 
 class PathConfig:
