@@ -27,10 +27,18 @@ from dataclasses import dataclass, field as dataclass_field
 from pathlib import Path
 from typing import Any, Final
 
+try:  # pragma: no cover - import style depends on execution mode
+    from .config import PARSER_VERSION as CONFIG_PARSER_VERSION
+except ImportError:  # pragma: no cover - direct script execution
+    from config import PARSER_VERSION as CONFIG_PARSER_VERSION  # type: ignore[import-not-found,no-redef]
+
 BENCHMARK_ID: Final[str] = "ufc-scorecard-ocr-benchmark"
 BENCHMARK_VERSION: Final[str] = "1.0.0"
 BENCHMARK_FIXTURE_VERSION: Final[str] = "v1"
 PARSER_VERSION: Final[str] = "scorecard-ocr-legacy-v1"
+SUPPORTED_PARSER_VERSIONS: Final[frozenset[str]] = frozenset(
+    {PARSER_VERSION, CONFIG_PARSER_VERSION}
+)
 CONFIDENCE_LEVEL: Final[float] = 0.95
 Z_95: Final[float] = 1.959963984540054
 PROJECT_ROOT: Final[Path] = Path(__file__).resolve().parents[2]
@@ -130,7 +138,7 @@ class BenchmarkManifest:
 
 
 @dataclass(frozen=True)
-class ScorecardObservation:
+class BenchmarkScorecardObservation:
     """Frozen OCR observation for one scorecard record."""
 
     record_id: str
@@ -158,7 +166,7 @@ class BenchmarkFixtures:
     """Validated benchmark manifest, OCR observations, and adjudications."""
 
     manifest: BenchmarkManifest
-    observations: tuple[ScorecardObservation, ...]
+    observations: tuple[BenchmarkScorecardObservation, ...]
     adjudications: tuple[ScorecardAdjudication, ...]
 
 
@@ -502,7 +510,9 @@ def _row_float(row: Mapping[str, str], column: str, label: str) -> float:
     return value
 
 
-def _parse_observation(row: Mapping[str, str], index: int) -> ScorecardObservation:
+def _parse_observation(
+    row: Mapping[str, str], index: int
+) -> BenchmarkScorecardObservation:
     label = f"observations.csv record {index}"
     year_text = _row_text(row, "year", label)
     try:
@@ -514,7 +524,7 @@ def _parse_observation(row: Mapping[str, str], index: int) -> ScorecardObservati
     if not 0.0 <= min_confidence <= mean_confidence <= 1.0:
         raise BenchmarkFixtureError(f"{label} has invalid OCR confidence bounds")
     values = {field_name: row[field_name] for field_name in BENCHMARK_FIELDS}
-    return ScorecardObservation(
+    return BenchmarkScorecardObservation(
         record_id=_row_text(row, "record_id", label),
         image_filename=_row_text(row, "image_filename", label),
         layout_version=_row_text(row, "layout_version", label),
@@ -552,7 +562,7 @@ def _validate_manifest_version(manifest: BenchmarkManifest) -> None:
         raise BenchmarkFixtureError(
             f"Unsupported fixture_version: {manifest.fixture_version}"
         )
-    if manifest.parser_version != PARSER_VERSION:
+    if manifest.parser_version not in SUPPORTED_PARSER_VERSIONS:
         raise BenchmarkFixtureError(
             f"Unsupported parser_version: {manifest.parser_version}"
         )
