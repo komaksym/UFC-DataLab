@@ -1,7 +1,8 @@
+import importlib.util
 from pathlib import Path
 from typing import List, Tuple
 
-import pandas as pd
+import pandas as pd  # type: ignore[import-untyped]
 import pytest
 
 from src.scorecard_OCR.ocr import (
@@ -12,6 +13,15 @@ from src.scorecard_OCR.ocr import (
 )
 
 from .config import PathConfig
+
+PADDLEOCR_AVAILABLE = importlib.util.find_spec("paddleocr") is not None
+requires_live_ocr = pytest.mark.skipif(
+    not PADDLEOCR_AVAILABLE,
+    reason=(
+        "PaddleOCR is not installed; live OCR tests are skipped. "
+        "Deterministic parser fixtures run in test_ocr_observations.py."
+    ),
+)
 
 
 class TestFightData:
@@ -110,6 +120,7 @@ def expected_img_parsed_data() -> FightData:
     )
 
 
+@requires_live_ocr
 def test_parse_image(mock_scorecard_image: Tuple[str, str], expected_img_parsed_data) -> None:
     """Testing parse_image function"""
 
@@ -120,6 +131,7 @@ def test_parse_image(mock_scorecard_image: Tuple[str, str], expected_img_parsed_
     assert got == expected_img_parsed_data
 
 
+@requires_live_ocr
 def test_process_scorecards(mock_scorecard_path: Path, mock_output_path: Path) -> None:
     """Testing process scorecards"""
 
