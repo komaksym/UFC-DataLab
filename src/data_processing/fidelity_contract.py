@@ -131,13 +131,29 @@ class CheckCode(str, Enum):
     SIG_STR_TARGET_RECONCILIATION = "SIG_STR_TARGET_RECONCILIATION"
     SIG_STR_POSITION_RECONCILIATION = "SIG_STR_POSITION_RECONCILIATION"
 
-    # Round structure, sequence, and reconciliation.
+    # Round set validation and cross-grain reconciliation.
+    ROUND_FIGHT_ID_REQUIRED = "ROUND_FIGHT_ID_REQUIRED"
+    ROUND_ROW_FIGHT_ID_MATCH = "ROUND_ROW_FIGHT_ID_MATCH"
     ROUND_TABLE_MISSING = "ROUND_TABLE_MISSING"
+    ROUND_ROW_MALFORMED = "ROUND_ROW_MALFORMED"
+    ROUND_NUMBER_VALID = "ROUND_NUMBER_VALID"
+    ROUND_KEY_UNIQUE = "ROUND_KEY_UNIQUE"
+    ROUND_SEQUENCE_COMPLETE = "ROUND_SEQUENCE_COMPLETE"
+    ROUND_REQUIRED_FIELDS = "ROUND_REQUIRED_FIELDS"
+    ROUND_COUNT_VALID = "ROUND_COUNT_VALID"
+    ROUND_PAIR_PARSE = "ROUND_PAIR_PARSE"
+    ROUND_PAIR_RANGE = "ROUND_PAIR_RANGE"
+    ROUND_CONTROL_TIME_VALID = "ROUND_CONTROL_TIME_VALID"
+    ROUND_PERCENTAGE_VALID = "ROUND_PERCENTAGE_VALID"
+    ROUND_SIG_STR_DECOMPOSITION = "ROUND_SIG_STR_DECOMPOSITION"
+    ROUND_FINISH_WITHIN_SCHEDULE = "ROUND_FINISH_WITHIN_SCHEDULE"
+    ROUND_DECISION_FINISH_ROUND = "ROUND_DECISION_FINISH_ROUND"
     ROUND_STRUCTURE_VALID = "ROUND_STRUCTURE_VALID"
     ROUND_VALUE_VALID = "ROUND_VALUE_VALID"
-    ROUND_SEQUENCE_COMPLETE = "ROUND_SEQUENCE_COMPLETE"
-    ROUND_KEY_UNIQUE = "ROUND_KEY_UNIQUE"
     ROUND_TOTAL_RECONCILIATION = "ROUND_TOTAL_RECONCILIATION"
+    FIGHT_TOTAL_METRIC_VALID = "FIGHT_TOTAL_METRIC_VALID"
+    FIGHT_TOTAL_IDENTITY_MATCH = "FIGHT_TOTAL_IDENTITY_MATCH"
+    FIGHT_IDENTITY_TRUSTED = "FIGHT_IDENTITY_TRUSTED"
     ROUND_RECONCILIATION_STATUS_VALID = "ROUND_RECONCILIATION_STATUS_VALID"
     ROUND_SET_INCOMPLETE = "ROUND_SET_INCOMPLETE"
     ROUND_SET_INVALID = "ROUND_SET_INVALID"
@@ -155,6 +171,17 @@ class CheckCode(str, Enum):
     METHOD_OUTCOME_CONSISTENT = "METHOD_OUTCOME_CONSISTENT"
 
     # Scorecard OCR and match quality.
+    OCR_PARSE_COMPLETED = "OCR_PARSE_COMPLETED"
+    OCR_RED_NAME_REQUIRED = "OCR_RED_NAME_REQUIRED"
+    OCR_BLUE_NAME_REQUIRED = "OCR_BLUE_NAME_REQUIRED"
+    OCR_DATE_REQUIRED = "OCR_DATE_REQUIRED"
+    OCR_DATE_VALID = "OCR_DATE_VALID"
+    OCR_RED_JUDGE_TOTALS_REQUIRED = "OCR_RED_JUDGE_TOTALS_REQUIRED"
+    OCR_BLUE_JUDGE_TOTALS_REQUIRED = "OCR_BLUE_JUDGE_TOTALS_REQUIRED"
+    OCR_JUDGE_COUNT_EQUAL = "OCR_JUDGE_COUNT_EQUAL"
+    OCR_JUDGE_SCORES_PARSEABLE = "OCR_JUDGE_SCORES_PARSEABLE"
+    OCR_JUDGE_SCORES_IN_RANGE = "OCR_JUDGE_SCORES_IN_RANGE"
+    OCR_TOKEN_CONFIDENCE = "OCR_TOKEN_CONFIDENCE"
     SCORECARD_OCR_STRUCTURE = "SCORECARD_OCR_STRUCTURE"
     SCORECARD_JUDGE_TOTALS_VALID = "SCORECARD_JUDGE_TOTALS_VALID"
     SCORECARD_MATCH_UNIQUE = "SCORECARD_MATCH_UNIQUE"
@@ -313,9 +340,29 @@ CHECK_DEFINITIONS: dict[CheckCode, CheckDefinition] = dict(
             "Distance, clinch, and ground significant strikes must sum to significant strikes.",
         ),
         _check_def(
+            CheckCode.ROUND_FIGHT_ID_REQUIRED,
+            Severity.HARD,
+            "A validated round set must carry a stable fight identifier and trusted identity.",
+        ),
+        _check_def(
+            CheckCode.ROUND_ROW_FIGHT_ID_MATCH,
+            Severity.HARD,
+            "Every per-round row must carry the same fight identifier as its round set.",
+        ),
+        _check_def(
             CheckCode.ROUND_TABLE_MISSING,
             Severity.WARNING,
             "No per-round source table was available for the fight.",
+        ),
+        _check_def(
+            CheckCode.ROUND_ROW_MALFORMED,
+            Severity.HARD,
+            "Each per-round observation must be a mapping row.",
+        ),
+        _check_def(
+            CheckCode.ROUND_NUMBER_VALID,
+            Severity.HARD,
+            "Round numbers must be valid positive integers within the finish round.",
         ),
         _check_def(
             CheckCode.ROUND_STRUCTURE_VALID,
@@ -326,6 +373,51 @@ CHECK_DEFINITIONS: dict[CheckCode, CheckDefinition] = dict(
             CheckCode.ROUND_VALUE_VALID,
             Severity.HARD,
             "A per-round value must be parseable and domain-valid.",
+        ),
+        _check_def(
+            CheckCode.ROUND_REQUIRED_FIELDS,
+            Severity.HARD,
+            "Every per-round row must include both corners' required strike and control fields.",
+        ),
+        _check_def(
+            CheckCode.ROUND_COUNT_VALID,
+            Severity.HARD,
+            "Per-round integer count fields must be parseable non-negative whole numbers.",
+        ),
+        _check_def(
+            CheckCode.ROUND_PAIR_PARSE,
+            Severity.HARD,
+            "Per-round landed-of-attempted pairs must be parseable.",
+        ),
+        _check_def(
+            CheckCode.ROUND_PAIR_RANGE,
+            Severity.HARD,
+            "Per-round landed counts cannot exceed attempted counts.",
+        ),
+        _check_def(
+            CheckCode.ROUND_CONTROL_TIME_VALID,
+            Severity.HARD,
+            "Per-round control time must be parseable and non-negative.",
+        ),
+        _check_def(
+            CheckCode.ROUND_PERCENTAGE_VALID,
+            Severity.HARD,
+            "Per-round percentages must be domain-valid and agree with recomputed counts.",
+        ),
+        _check_def(
+            CheckCode.ROUND_SIG_STR_DECOMPOSITION,
+            Severity.HARD,
+            "Per-round significant-strike breakdowns must sum to significant strikes.",
+        ),
+        _check_def(
+            CheckCode.ROUND_FINISH_WITHIN_SCHEDULE,
+            Severity.HARD,
+            "The finish round must lie within the scheduled round count.",
+        ),
+        _check_def(
+            CheckCode.ROUND_DECISION_FINISH_ROUND,
+            Severity.HARD,
+            "A standard decision must finish at the scheduled regulation round.",
         ),
         _check_def(
             CheckCode.ROUND_SEQUENCE_COMPLETE,
@@ -341,6 +433,21 @@ CHECK_DEFINITIONS: dict[CheckCode, CheckDefinition] = dict(
             CheckCode.ROUND_TOTAL_RECONCILIATION,
             Severity.HARD,
             "Additive round sums must equal fight totals exactly.",
+        ),
+        _check_def(
+            CheckCode.FIGHT_TOTAL_METRIC_VALID,
+            Severity.HARD,
+            "Fight-total metric fields must be parseable, complete, and domain-valid.",
+        ),
+        _check_def(
+            CheckCode.FIGHT_TOTAL_IDENTITY_MATCH,
+            Severity.HARD,
+            "Fight total and round set must share one stable fight identifier.",
+        ),
+        _check_def(
+            CheckCode.FIGHT_IDENTITY_TRUSTED,
+            Severity.HARD,
+            "Reconciled fight identity and outcome must be trusted by upstream validation.",
         ),
         _check_def(
             CheckCode.ROUND_RECONCILIATION_STATUS_VALID,
@@ -416,6 +523,61 @@ CHECK_DEFINITIONS: dict[CheckCode, CheckDefinition] = dict(
             CheckCode.METHOD_OUTCOME_CONSISTENT,
             Severity.WARNING,
             "Method and canonical outcome should be a plausible combination.",
+        ),
+        _check_def(
+            CheckCode.OCR_PARSE_COMPLETED,
+            Severity.HARD,
+            "OCR parsing must complete without a parse error.",
+        ),
+        _check_def(
+            CheckCode.OCR_RED_NAME_REQUIRED,
+            Severity.HARD,
+            "The red corner fighter name must be observed and normalize.",
+        ),
+        _check_def(
+            CheckCode.OCR_BLUE_NAME_REQUIRED,
+            Severity.HARD,
+            "The blue corner fighter name must be observed and normalize.",
+        ),
+        _check_def(
+            CheckCode.OCR_DATE_REQUIRED,
+            Severity.HARD,
+            "The event date must be observed in OCR evidence.",
+        ),
+        _check_def(
+            CheckCode.OCR_DATE_VALID,
+            Severity.HARD,
+            "The observed event date must normalize to a valid calendar date.",
+        ),
+        _check_def(
+            CheckCode.OCR_RED_JUDGE_TOTALS_REQUIRED,
+            Severity.HARD,
+            "At least one red corner judge total must be observed.",
+        ),
+        _check_def(
+            CheckCode.OCR_BLUE_JUDGE_TOTALS_REQUIRED,
+            Severity.HARD,
+            "At least one blue corner judge total must be observed.",
+        ),
+        _check_def(
+            CheckCode.OCR_JUDGE_COUNT_EQUAL,
+            Severity.HARD,
+            "Red and blue judge-total vectors must contain equal counts.",
+        ),
+        _check_def(
+            CheckCode.OCR_JUDGE_SCORES_PARSEABLE,
+            Severity.HARD,
+            "Every observed judge total must parse as an integer score.",
+        ),
+        _check_def(
+            CheckCode.OCR_JUDGE_SCORES_IN_RANGE,
+            Severity.HARD,
+            "Every parsed judge total must lie within 0..50.",
+        ),
+        _check_def(
+            CheckCode.OCR_TOKEN_CONFIDENCE,
+            Severity.HARD,
+            "All OCR tokens must meet the minimum confidence threshold.",
         ),
         _check_def(
             CheckCode.SCORECARD_OCR_STRUCTURE,

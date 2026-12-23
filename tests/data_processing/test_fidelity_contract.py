@@ -268,3 +268,66 @@ def test_identity_helpers_and_result_markers() -> None:
         derive_fight_outcome("W", "W")
     with pytest.raises(ValueError, match="Unsupported result marker"):
         normalize_result_marker("unknown-marker")
+
+
+def test_all_pipeline_check_codes_are_registered_in_contract() -> None:
+    from enum import Enum
+    import re
+
+    from src.data_processing import (
+        fight_validation,
+        reconciliation,
+        round_validation,
+        scorecard_attachment,
+    )
+    from src.scorecard_OCR import observations
+
+    code_pattern = re.compile(r"^(?:ROUND|OCR|FIGHT|SCORECARD|QUALITY)_[A-Z0-9_]+$")
+
+    def exported_codes(module: object) -> set[str]:
+        codes: set[str] = set()
+
+        def add(value: object) -> None:
+            if isinstance(value, Enum):
+                value = value.value
+            if isinstance(value, str) and code_pattern.fullmatch(value):
+                codes.add(value)
+
+        for name, value in vars(module).items():
+            if name.startswith("_"):
+                continue
+            if isinstance(value, dict):
+                for key in value:
+                    add(key)
+            elif isinstance(value, (tuple, list, set, frozenset)):
+                for item in value:
+                    add(item)
+            else:
+                add(value)
+        return codes
+
+    modules = (
+        round_validation,
+        reconciliation,
+        fight_validation,
+        observations,
+        scorecard_attachment,
+    )
+    registered = {code.value for code in CHECK_DEFINITIONS}
+    seen_codes: set[str] = set()
+    for module in modules:
+        codes = exported_codes(module)
+        assert codes, f"{module.__name__} exports no check codes"
+        missing = sorted(codes - registered)
+        assert not missing, (
+            f"{module.__name__} exports unregistered check codes: {missing}"
+        )
+        seen_codes.update(codes)
+
+    payload = json.dumps(
+        [
+            {"code": code, "result": "pass", "severity": check_severity(code).value}
+            for code in sorted(seen_codes)
+        ]
+    )
+    assert {check.code for check in deserialize_checks(payload)} == seen_codes
